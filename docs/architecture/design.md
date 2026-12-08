@@ -163,6 +163,21 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   ladder.** Rationale: the spec locks Binance (C-003); FR-008 covers the failure mode. Trade-off:
   a permanently blocked endpoint would leave one indicator permanently stale — visible as such,
   never silently.
+- **D-19 FRED missing marker: observations encoded `.` are dropped at normalization, never
+  skipped-with-earlier-value.** (Pins the interpretation risk named in QA's #4 test design;
+  applies to the whole FRED family, practically to the daily DFII10/DTWEXBGS/T10Y3M.) Rationale:
+  the normalized frame then contains only real observations — nothing is invented, the
+  observation date shown is a real one (FR-007), and „latest usable" is simply the last real
+  observation; a forward-fill would fabricate a date–value pair and blur the D-11 lag gating.
+  Trade-off: a run of `.` days (rare on the daily series) leaves an older observation date on
+  the row — displayed honestly. TC-4.01's real-valued rows stay valid under this rule.
+- **D-20 Shiller `YYYY.MM` maps to month-end (1871.01 → 1871-01-31).** (Pins the TC-5.02 risk
+  named in QA's #5 test design.) In D-10/D-11 terms: the reference period ends at month-end, so
+  with the 25-day release lag a CAPE value first becomes usable around the 25th of the
+  following month — at or after the file's actual early-following-month publication. A
+  first-of-month mapping would make the current month's value usable before publication and
+  break the no-lookahead guarantee (NFR-004). Trade-off: the observation date sits a few days
+  after the monthly average it represents — immaterial at monthly granularity.
 
 ## 5. Scoring model (values fixed by this design; Methodik renders these tables from config)
 
@@ -173,12 +188,12 @@ satisfies its release lag (D-11). Values are the latest usable observations at t
 
 | Asset | Indicator (quantity scored) | +2 | +1 | 0 | −1 | −2 |
 |---|---|---|---|---|---|---|
-| Gold | Real yield (DFII10 level, %) | ≤ 0.00 | 0–1.00 | 1.00–2.00 | 2.00–2.50 | > 2.50 |
-| Gold | Dollar index (DTWEXBGS level) | ≤ 100 | 100–110 | 110–120 | 120–128 | > 128 |
+| Gold | Real yield (DFII10 level, %) | < 0.00 | 0–1.00 | 1.00–2.00 | 2.00–2.50 | ≥ 2.50 |
+| Gold | Dollar index (DTWEXBGS level) | < 100 | 100–110 | 110–120 | 120–128 | ≥ 128 |
 | Gold | Central-bank demand (WGC 3-month average, tonnes/month) | ≥ 100 | 40–100 | 0–40 | −25–0 | < −25 |
 | Bitcoin | M2 YoY (M2SL, %) | ≥ 10 | 5–10 | 0–5 | −2–0 | < −2 |
-| Bitcoin | Funding rate (Binance BTCUSDT, 90-day mean, % per 8 h) | ≤ 0 | 0–0.005 | 0.005–0.015 | 0.015–0.05 | > 0.05 |
-| S&P 500 | Yield curve (T10Y3M, pp) | ≥ 1.00 | 0.25–1.00 | −0.25–0.25 | −0.75–−0.25 | ≤ −0.75 |
+| Bitcoin | Funding rate (Binance BTCUSDT, 90-day mean, % per 8 h) | < 0 | 0–0.005 | 0.005–0.015 | 0.015–0.05 | ≥ 0.05 |
+| S&P 500 | Yield curve (T10Y3M, pp) | ≥ 1.00 | 0.25–1.00 | −0.25–0.25 | −0.75–−0.25 | < −0.75 |
 
 Trend notch (gold only, ±1 step, clamped to −2…+2): real yield 90-day change ≤ −0.25 pp → one
 step up, ≥ +0.25 pp → one step down; dollar 90-day change ≤ −3 % → up, ≥ +3 % → down. Rationale
@@ -198,11 +213,36 @@ adjacent bands grade the rest of the 4-year cycle; the seams stay neutral.
 value within **all usable observations up to the as-of date** (headline) or up to the simulated
 month (Backtest) — the window only ever grows, never peeks ahead (NFR-004):
 
-| Percentile | ≤ 30 | 30–45 | 45–70 | 70–88 | > 88 |
+| Percentile | < 30 | 30–45 | 45–70 | 70–88 | ≥ 88 |
 |---|---|---|---|---|---|
 | Score | +2 | +1 | 0 | −1 | −2 |
 
 High valuation percentile → negative Score, per `docs/requirements.md:26-28`.
+
+**Band-edge convention (pinned 2026-12-08; resolves the TC-2.02 gap named in QA's #2 test
+design).** Every band in this section is half-open `[left, right)`: a band owns its left edge
+and excludes its right edge; the topmost band is unbounded above, the bottommost below — the
+notation ticket #5's halving seams already use. The extreme cells above therefore read
+`< lower bound` / `≥ upper bound`. The trend-notch thresholds trigger inclusively as printed
+(≥ +0.25 pp / ≤ −0.25 pp; ±3 %), and the 90-day trend reference is the last observation on or
+before as-of − 90 days (the same last-on-or-before rule §7 uses for price lookups). Edge owners
+that change versus the ≤/≥ extremes as first printed:
+
+| Indicator | Changing edges (value → owner; previous) |
+|---|---|
+| Real yield | 0.00 → +1 (was +2 via „≤ 0.00"); 1.00 → 0, 2.00 → −1, 2.50 → −2 (each unpinned before) |
+| Dollar index | 100 → +1 (was +2 via „≤ 100"); 110 → 0, 120 → −1, 128 → −2 (unpinned before) |
+| Funding rate | 0 → +1 (was +2 via „≤ 0"); 0.005 → 0, 0.015 → −1, 0.05 → −2 (unpinned before) |
+| Buffett percentile | 30 → +1 (was +2 via „≤ 30"); 45 → 0, 70 → −1, 88 → −2 (unpinned before) |
+| CAPE percentile | 30 → +1, 45 → 0, 70 → −1, 88 → −2 (same cuts, same changes as Buffett) |
+| Yield curve | −0.75 → −1 (was −2 via „≤ −0.75"); 1.00 → +2, 0.25 → +1, −0.25 → 0 keep their printed owners |
+
+No owner changes for central-bank demand (100 → +2, 40 → +1, 0 → 0, −25 → −1), M2 YoY
+(10 → +2, 5 → +1, 0 → 0, −2 → −1), or the halving lookup (seams as printed; m = 48 wraps
+into the next cycle's [0,6) → 0): their printed bands were already left-owned. With every
+edge pinned, TC-2.02's boundary family can assert the exact values above — the
+strictly-interior restriction is lifted — and TC-2.01's anchor fixture (all strictly interior
+readings) is unaffected.
 
 ## 6. Combined score → direction and Probability
 
@@ -230,6 +270,12 @@ Per Asset, over the longest window where all its indicators exist (C-004):
 | Gold | 2006-01 | DTWEXBGS |
 | Bitcoin | 2020-01 | funding rate (2019-09 + 90-day warm-up); shown honestly per OQ-001 |
 | S&P 500 | 1982-01 | T10Y3M |
+
+**Window source — confirmed as QA #3's test design reads it (2026-12-08):** the window is
+computed at run time from the snapshot — the first month-end at which every one of the Asset's
+currently available indicators is usable after its warm-up (under §8 step 3, over the
+remaining indicators) — and the rows above state that rule's expected outcome on current real
+data; nothing is hard-coded.
 
 At every month-end `t` in the window, with an outcome available: recompute each indicator from
 observations whose `date + release_lag ≤ t` (D-11), sum the Combined score, look up the band,
