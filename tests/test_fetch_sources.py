@@ -323,6 +323,22 @@ def test_tc_5_06_wgc_three_month_average_excludes_older_month() -> None:
     assert reading.observation_date == date(2026, 3, 1)
 
 
+def test_tc_5_06_wgc_three_month_average_needs_three_usable_observations() -> None:
+    spec = config.INDICATORS["central_bank_demand"]
+    two = [
+        Observation(date(2026, 2, 1), 40.0),
+        Observation(date(2026, 3, 1), 50.0),
+    ]
+    reading = compute_indicator(spec, {"WGC_CB_DEMAND": two}, date(2026, 6, 30))
+    assert reading.status == INDICATOR_MISSING
+    assert reading.value is None
+
+    three = [Observation(date(2026, 1, 1), 30.0), *two]
+    reading = compute_indicator(spec, {"WGC_CB_DEMAND": three}, date(2026, 6, 30))
+    assert reading.status == "ok"
+    assert reading.value == pytest.approx(40.0)
+
+
 def test_tc_5_06_funding_ninety_day_mean() -> None:
     observations = [
         Observation(date(2026, 5, 1), 0.01),

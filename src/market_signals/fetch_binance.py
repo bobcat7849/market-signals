@@ -21,9 +21,8 @@ from urllib.parse import urlencode
 
 from . import config
 from .fetch_fred import HttpResponse, SourceUnavailable, Transport, http_get
-from .fetch_prices import SeriesReport
-from .fetch_wgc import run_source_ladder
 from .snapshot import Observation
+from .source_ladder import FetchedSeries, SeriesReport, run_source_ladder
 
 
 def funding_rate_url(run_date: date) -> str:
@@ -119,10 +118,12 @@ def refresh_binance(
         snapshot_dir,
         series_id="BINANCE_FUNDING",
         url=config.SERIES_BY_ID["BINANCE_FUNDING"].url,
-        fetcher=lambda: fetch_binance_funding(
-            run_date,
-            transport=transport,
-            timeout=timeout,
+        fetcher=lambda: FetchedSeries(
+            fetch_binance_funding(
+                run_date,
+                transport=transport,
+                timeout=timeout,
+            )
         ),
     )
 

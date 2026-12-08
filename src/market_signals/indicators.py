@@ -8,12 +8,11 @@ last usable observation on or before ``as_of - window_days`` (design §5).
 
 from __future__ import annotations
 
-import bisect
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from . import config
-from .snapshot import Observation
+from .snapshot import Observation, last_on_or_before
 
 OK = "ok"
 MISSING = "missing"
@@ -99,17 +98,6 @@ def _usable(
     ]
 
 
-def _last_on_or_before(
-    observations: list[Observation],
-    target: date,
-) -> Observation | None:
-    dates = [observation.date for observation in observations]
-    index = bisect.bisect_right(dates, target) - 1
-    if index < 0:
-        return None
-    return observations[index]
-
-
 def _series(
     snapshot: dict[str, list[Observation]],
     spec: config.IndicatorSpec,
@@ -164,7 +152,7 @@ def _apply_trend(
     rule: config.TrendRule,
     as_of: date,
 ) -> int:
-    reference = _last_on_or_before(usable, as_of - timedelta(days=rule.window_days))
+    reference = last_on_or_before(usable, as_of - timedelta(days=rule.window_days))
     if reference is None:
         return score
     if rule.mode == "diff":
@@ -193,7 +181,9 @@ def _mean_over_observations(
         return missing_reading(spec.id)
     lag = config.SERIES_BY_ID[spec.series[0]].release_lag_days
     usable = _usable(observations, as_of, lag)
-    if not usable:
+    if len(usable) < count:
+        # The glossary defines a 3-Monats-Durchschnitt: fewer than three usable
+        # observations is not the published average yet.
         return missing_reading(spec.id)
     window = usable[-count:]
     value = sum(observation.value for observation in window) / len(window)
@@ -237,7 +227,7 @@ def _m2_yoy(
     if not usable:
         return missing_reading(spec.id)
     latest = usable[-1]
-    previous = _last_on_or_before(usable, latest.date - timedelta(days=365))
+    previous = last_on_or_before(usable, latest.date - timedelta(days=365))
     if previous is None or previous.value == 0:
         return missing_reading(spec.id)
     value = (latest.value / previous.value - 1.0) * 100.0
@@ -274,7 +264,13 @@ def _percentile_ratio(
         if divisor == 0:
             continue
         usable.append(
-            Observation(observation_date, numerator_by_date[observation_date] / divisor * 100.0)
+            Observation(
+                observation_date,
+                config.buffett_ratio(
+                    numerator_by_date[observation_date],
+                    denominator_by_date[observation_date],
+                ),
+            )
         )
     if not usable:
         return missing_reading(spec.id)

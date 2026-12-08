@@ -483,6 +483,46 @@ def test_tc_4_11_both_fallbacks_fail_follows_ladder(
     assert code == 0
 
 
+@pytest.mark.parametrize(
+    ("ticker", "price_id"),
+    [
+        ("GC=F", config.PRICE_BY_TICKER["GC=F"].id),
+        ("^GSPC", config.PRICE_BY_TICKER["^GSPC"].id),
+    ],
+)
+@pytest.mark.parametrize("seeded", [False, True], ids=["no-snapshot", "stale-snapshot"])
+def test_tc_4_11_gold_and_sp500_outage_never_uses_coingecko(
+    tmp_path: Path,
+    ticker: str,
+    price_id: str,
+    seeded: bool,
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    committed = "date,value\n2025-05-01,123.0\n"
+    if seeded:
+        (raw / f"{price_id}.csv").write_text(committed, encoding="utf-8")
+
+    coingecko_calls: list[str] = []
+    report = _refresh(
+        raw,
+        fred_transport=_fred_transport(),
+        price_loader=_price_loader(failures=frozenset({ticker})),
+        coingecko_transport=_coingecko_transport(coingecko_calls),
+    )
+
+    # A-5: CoinGecko is the bitcoin spot fallback only, so a gold or S&P outage
+    # never reaches it and never writes a bitcoin value into that price series.
+    assert coingecko_calls == []
+    price_report = report.get(price_id)
+    if seeded:
+        assert price_report.status == STALE
+        assert (raw / f"{price_id}.csv").read_text(encoding="utf-8") == committed
+    else:
+        assert price_report.status == MISSING
+        assert not (raw / f"{price_id}.csv").exists()
+
+
 # --- TC-4.12 ----------------------------------------------------------------
 
 

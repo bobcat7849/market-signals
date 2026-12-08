@@ -27,15 +27,16 @@ from .fetch_fred import (
     fetch_fred_series,
     http_get,
     load_api_key,
-    read_series_csv,
-    write_meta,
-    write_series_csv,
 )
-from .snapshot import Observation, load_snapshot
-
-FRESH = "fresh"
-STALE = "stale"
-MISSING = "missing"
+from .snapshot import Observation, read_series_csv
+from .source_ladder import (
+    FRESH,
+    MISSING,
+    STALE,
+    FetchedSeries,
+    SeriesReport,
+    run_source_ladder,
+)
 
 
 @dataclass(frozen=True)
@@ -50,16 +51,6 @@ class PriceBar:
 
 
 PriceLoader = Callable[..., Sequence[PriceBar]]
-
-
-@dataclass(frozen=True)
-class SeriesReport:
-    """What the ladder did for one series in this run."""
-
-    series_id: str
-    status: str
-    observation_date: date | None = None
-    note_de: str | None = None
 
 
 @dataclass(frozen=True)
@@ -184,32 +175,6 @@ def fetch_coingecko_spot(
     return value
 
 
-def _stale_note(observation_date: date) -> str:
-    return f"Quelle seit {observation_date.isoformat()} nicht aktualisiert"
-
-
-def _entry(
-    *,
-    source: str,
-    url: str,
-    file_name: str | None,
-    observations: Sequence[Observation],
-    status: str,
-    note_de: str | None,
-) -> dict[str, Any]:
-    entry: dict[str, Any] = {
-        "source": source,
-        "url": url,
-        "rows": len(observations),
-        "status": status,
-        "note_de": note_de,
-    }
-    if file_name is not None:
-        entry["file"] = file_name
-    entry["observation_date"] = observations[-1].date.isoformat() if observations else None
-    return entry
-
-
 def _merge_spot(
     previous: Sequence[Observation],
     run_date: date,
@@ -221,6 +186,31 @@ def _merge_spot(
         Observation(observation_date, by_date[observation_date])
         for observation_date in sorted(by_date)
     ]
+
+
+def _fetch_price(
+    price: config.PriceSource,
+    previous: Sequence[Observation],
+    run_date: date,
+    *,
+    loader: PriceLoader,
+    coingecko_transport: Transport,
+    timeout: float,
+) -> FetchedSeries:
+    """Fetch one price history; CoinGecko is the bitcoin spot fallback only (A-5)."""
+
+    try:
+        observations = fetch_price_history(price.ticker, loader=loader)
+    except SourceUnavailable:
+        if price.id != config.PRICE_BY_TICKER["BTC-USD"].id:
+            raise
+        spot = fetch_coingecko_spot(transport=coingecko_transport, timeout=timeout)
+        return FetchedSeries(
+            _merge_spot(previous, run_date, spot),
+            source="CoinGecko",
+            url=config.COINGECKO_SPOT_URL,
+        )
+    return FetchedSeries(observations, source="yfinance", url=price.url)
 
 
 def refresh_snapshot(
@@ -241,118 +231,46 @@ def refresh_snapshot(
     """
 
     api_key = load_api_key(environ)
-    committed = load_snapshot(snapshot_dir) if snapshot_dir.is_dir() else {}
-    committed_prices = {
-        price.id: read_series_csv(snapshot_dir / f"{price.id}.csv") for price in config.PRICE_SERIES
-    }
     snapshot_dir.mkdir(parents=True, exist_ok=True)
-
-    entries: dict[str, dict[str, Any]] = {}
     reports: list[SeriesReport] = []
 
     for series_id in config.FRED_SERIES_IDS:
         source = config.SERIES_BY_ID[series_id]
-        file_name = f"{series_id}.csv"
-        try:
-            observations = fetch_fred_series(
-                series_id,
-                api_key,
-                transport=fred_transport,
-                timeout=timeout,
-            )
-        except SourceUnavailable:
-            previous = committed.get(series_id, [])
-            if previous:
-                note = _stale_note(previous[-1].date)
-                entries[series_id] = _entry(
-                    source=source.source,
-                    url=source.url,
-                    file_name=file_name,
-                    observations=previous,
-                    status=STALE,
-                    note_de=note,
-                )
-                reports.append(SeriesReport(series_id, STALE, previous[-1].date, note))
-            else:
-                entries[series_id] = _entry(
-                    source=source.source,
-                    url=source.url,
-                    file_name=None,
-                    observations=(),
-                    status=MISSING,
-                    note_de=None,
-                )
-                reports.append(SeriesReport(series_id, MISSING))
-        else:
-            write_series_csv(snapshot_dir / file_name, observations)
-            entries[series_id] = _entry(
-                source=source.source,
+        reports.append(
+            run_source_ladder(
+                snapshot_dir,
+                series_id=series_id,
                 url=source.url,
-                file_name=file_name,
-                observations=observations,
-                status=FRESH,
-                note_de=None,
+                fetcher=lambda series_id=series_id: FetchedSeries(
+                    fetch_fred_series(
+                        series_id,
+                        api_key,
+                        transport=fred_transport,
+                        timeout=timeout,
+                    )
+                ),
             )
-            reports.append(SeriesReport(series_id, FRESH, observations[-1].date))
+        )
 
     for price in config.PRICE_SERIES:
-        file_name = f"{price.id}.csv"
-        try:
-            observations = fetch_price_history(price.ticker, loader=price_loader)
-        except SourceUnavailable:
-            previous = committed_prices.get(price.id, [])
-            try:
-                spot = fetch_coingecko_spot(
-                    transport=coingecko_transport,
-                    timeout=timeout,
-                )
-            except SourceUnavailable:
-                if previous:
-                    note = _stale_note(previous[-1].date)
-                    entries[price.id] = _entry(
-                        source="yfinance",
-                        url=price.url,
-                        file_name=file_name,
-                        observations=previous,
-                        status=STALE,
-                        note_de=note,
-                    )
-                    reports.append(SeriesReport(price.id, STALE, previous[-1].date, note))
-                else:
-                    entries[price.id] = _entry(
-                        source="yfinance",
-                        url=price.url,
-                        file_name=None,
-                        observations=(),
-                        status=MISSING,
-                        note_de=None,
-                    )
-                    reports.append(SeriesReport(price.id, MISSING))
-            else:
-                observations = _merge_spot(previous, run_date, spot)
-                write_series_csv(snapshot_dir / file_name, observations)
-                entries[price.id] = _entry(
-                    source="CoinGecko",
-                    url=config.COINGECKO_SPOT_URL,
-                    file_name=file_name,
-                    observations=observations,
-                    status=FRESH,
-                    note_de=None,
-                )
-                reports.append(SeriesReport(price.id, FRESH, run_date))
-        else:
-            write_series_csv(snapshot_dir / file_name, observations)
-            entries[price.id] = _entry(
-                source="yfinance",
+        previous = read_series_csv(snapshot_dir / f"{price.id}.csv")
+        reports.append(
+            run_source_ladder(
+                snapshot_dir,
+                series_id=price.id,
                 url=price.url,
-                file_name=file_name,
-                observations=observations,
-                status=FRESH,
-                note_de=None,
+                source="yfinance",
+                fetcher=lambda price=price, previous=previous: _fetch_price(
+                    price,
+                    previous,
+                    run_date,
+                    loader=price_loader,
+                    coingecko_transport=coingecko_transport,
+                    timeout=timeout,
+                ),
             )
-            reports.append(SeriesReport(price.id, FRESH, observations[-1].date))
+        )
 
-    write_meta(snapshot_dir / config.SNAPSHOT_META_FILE, entries)
     return FetchReport(tuple(reports))
 
 

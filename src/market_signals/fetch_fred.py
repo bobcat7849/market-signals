@@ -6,14 +6,12 @@ is dropped, never forward-filled (D-19). A transport failure becomes
 ``SourceUnavailable`` so the FR-008 ladder can fall back to the committed
 snapshot; a missing key is a hard ``ConfigError`` deliberately *not* softened.
 
-The snapshot writers live here because this ticket owns only the two fetch
-modules; ``fetch_prices`` reuses them (design §9 names a single ``fetch.py``,
-which a later ticket owns).
+The snapshot writers live here so every fetch module reuses one implementation;
+the D-19 reader itself is owned by ``snapshot.py``.
 """
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
@@ -27,9 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config
-from .snapshot import Observation
+from .snapshot import MISSING_MARKERS, Observation
 
-MISSING_MARKERS = frozenset({"", ".", "NA", "N/A", "NaN"})
 SNAPSHOT_SCHEMA = 1
 
 
@@ -177,45 +174,6 @@ def write_series_csv(path: Path, observations: Sequence[Observation]) -> None:
             handle.write(
                 f"{observation.date.isoformat()},{format_snapshot_value(observation.value)}\n"
             )
-
-
-def read_series_csv(path: Path) -> list[Observation]:
-    """Read one ``date,value`` CSV, dropping missing markers (D-19).
-
-    ``snapshot.load_snapshot`` only knows the indicator series ids, so the
-    price fallback reads its own committed files here; both readers share the
-    same marker set and sort/dedupe rule.
-    """
-
-    by_date: dict[date, float] = {}
-    try:
-        handle = path.open(newline="", encoding="utf-8")
-    except OSError:
-        return []
-    with handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            return []
-        date_field = "date" if "date" in reader.fieldnames else "observation_date"
-        if date_field not in reader.fieldnames or "value" not in reader.fieldnames:
-            return []
-        for row in reader:
-            raw_date = (row.get(date_field) or "").strip()
-            raw_value = (row.get("value") or "").strip()
-            if not raw_date or raw_value in MISSING_MARKERS:
-                continue
-            try:
-                observation_date = date.fromisoformat(raw_date)
-                value = float(raw_value)
-            except ValueError:
-                continue
-            if not math.isfinite(value):
-                continue
-            by_date[observation_date] = value
-    return [
-        Observation(observation_date, by_date[observation_date])
-        for observation_date in sorted(by_date)
-    ]
 
 
 def write_meta(path: Path, entries: Mapping[str, Mapping[str, Any]]) -> None:

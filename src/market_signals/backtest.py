@@ -12,15 +12,14 @@ end is excluded for that Horizon only (§7).
 
 from __future__ import annotations
 
-import bisect
-import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from . import config
+from .date_utils import month_end
 from .indicators import OK, compute_indicator, compute_readings
 from .score import combined_score
-from .snapshot import Observation
+from .snapshot import Observation, last_on_or_before
 
 
 @dataclass(frozen=True)
@@ -75,12 +74,6 @@ class AssetBacktest:
         return None
 
 
-def month_end(year: int, month: int) -> date:
-    """Return the last calendar day of a month."""
-
-    return date(year, month, calendar.monthrange(year, month)[1])
-
-
 def _next_month(day: date) -> date:
     if day.month == 12:
         return date(day.year + 1, 1, 1)
@@ -100,17 +93,9 @@ def month_ends(first: date, last: date) -> tuple[date, ...]:
     return tuple(months)
 
 
-def price_on_or_before(
-    prices: list[Observation],
-    target: date,
-) -> Observation | None:
-    """The last price observation on or before ``target`` (§7 lookup rule)."""
-
-    dates = [observation.date for observation in prices]
-    index = bisect.bisect_right(dates, target) - 1
-    if index < 0:
-        return None
-    return prices[index]
+# §7's outcome lookup is the shared last-on-or-before rule (one owner: snapshot);
+# the §7 name stays here because the Backtest tests cite that wording.
+price_on_or_before = last_on_or_before
 
 
 def combined_score_at(

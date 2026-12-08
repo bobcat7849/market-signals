@@ -7,20 +7,18 @@ month's world net change is the sum of that column's country values in tonnes
 (design §3 row 3). The observation date is the first of the month, the reference
 period the 70-day release lag counts from (TC-5.05).
 
-This module also owns the binary HTTP transport that ``fetch_cape`` needs and
-the shared per-source ladder used by the three ticket-#5 fetchers: fresh fetch →
-committed snapshot (``stale``) → missing (FR-008). No source can abort the run;
-the run-level blackout exit stays the CLI's decision (design §8).
+This module also owns the binary HTTP transport that ``fetch_cape`` needs; the
+shared per-source FR-008 ladder lives in ``source_ladder``. No source can abort
+the run; the run-level blackout exit stays the CLI's decision (design §8).
 """
 
 from __future__ import annotations
 
 import io
-import json
 import math
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -32,14 +30,9 @@ from openpyxl.utils.datetime import from_excel
 from openpyxl.utils.exceptions import InvalidFileException
 
 from . import config
-from .fetch_fred import (
-    SourceUnavailable,
-    read_series_csv,
-    write_meta,
-    write_series_csv,
-)
-from .fetch_prices import FRESH, MISSING, STALE, SeriesReport, _entry, _stale_note
+from .fetch_fred import SourceUnavailable
 from .snapshot import Observation
+from .source_ladder import FetchedSeries, SeriesReport, run_source_ladder
 
 
 @dataclass(frozen=True)
@@ -100,10 +93,9 @@ def _month_from_header(value: Any) -> tuple[int, int] | None:
 def _find_header(sheet: Any) -> tuple[int, int, int]:
     """Locate ``Country``/``Comments`` and return (row, name column, first month).
 
-    The real workbook has shifted its layout between releases (header row 1 with
-    the country in column A, or header row 8 with the country in column B), so
-    the row and column are detected from the two adjacent header labels rather
-    than hard-coded.
+    The header row and the name column are detected from the two adjacent
+    labels instead of being hard-coded; the real workbook layout is still
+    pending verification (OQ-002).
     """
 
     max_row = min(int(sheet.max_row or 1), 20)
@@ -207,96 +199,8 @@ def fetch_wgc_changes(
 
 
 # --- Shared per-source FR-008 ladder ----------------------------------------
-
-
-def _meta_entries(snapshot_dir: Path) -> dict[str, Any]:
-    path = snapshot_dir / config.SNAPSHOT_META_FILE
-    if not path.is_file():
-        return {}
-    try:
-        document: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    entries = document.get("series") if isinstance(document, dict) else None
-    return dict(entries) if isinstance(entries, dict) else {}
-
-
-def _write_entry(snapshot_dir: Path, series_id: str, entry: Mapping[str, Any]) -> None:
-    snapshot_dir.mkdir(parents=True, exist_ok=True)
-    entries = _meta_entries(snapshot_dir)
-    entries[series_id] = entry
-    write_meta(snapshot_dir / config.SNAPSHOT_META_FILE, entries)
-
-
-def run_source_ladder(
-    snapshot_dir: Path,
-    *,
-    series_id: str,
-    url: str,
-    fetcher: Callable[[], Sequence[Observation]],
-) -> SeriesReport:
-    """Apply FR-008 to one fragile source: fresh, stale, or missing.
-
-    A transport or parse failure never propagates: the committed series is
-    preserved with its observation date and the stale note, or the row is
-    missing when no snapshot exists (design §8 steps 2-3).
-    """
-
-    source = config.SERIES_BY_ID[series_id]
-    file_name = f"{series_id}.csv"
-    committed = read_series_csv(snapshot_dir / file_name)
-
-    observations: list[Observation] = []
-    try:
-        observations = list(fetcher())
-    except SourceUnavailable:
-        pass
-
-    if observations:
-        write_series_csv(snapshot_dir / file_name, observations)
-        _write_entry(
-            snapshot_dir,
-            series_id,
-            _entry(
-                source=source.source,
-                url=url,
-                file_name=file_name,
-                observations=observations,
-                status=FRESH,
-                note_de=None,
-            ),
-        )
-        return SeriesReport(series_id, FRESH, observations[-1].date)
-
-    if committed:
-        note = _stale_note(committed[-1].date)
-        _write_entry(
-            snapshot_dir,
-            series_id,
-            _entry(
-                source=source.source,
-                url=url,
-                file_name=file_name,
-                observations=committed,
-                status=STALE,
-                note_de=note,
-            ),
-        )
-        return SeriesReport(series_id, STALE, committed[-1].date, note)
-
-    _write_entry(
-        snapshot_dir,
-        series_id,
-        _entry(
-            source=source.source,
-            url=url,
-            file_name=None,
-            observations=(),
-            status=MISSING,
-            note_de=None,
-        ),
-    )
-    return SeriesReport(series_id, MISSING)
+# ``run_source_ladder`` lives in ``source_ladder`` (the one owner); this module
+# only supplies its WGC fetcher.
 
 
 def refresh_wgc(
@@ -311,7 +215,7 @@ def refresh_wgc(
         snapshot_dir,
         series_id="WGC_CB_DEMAND",
         url=config.WGC_CHANGES_XLSX_URL,
-        fetcher=lambda: fetch_wgc_changes(transport=transport, timeout=timeout),
+        fetcher=lambda: FetchedSeries(fetch_wgc_changes(transport=transport, timeout=timeout)),
     )
 
 
@@ -322,5 +226,4 @@ __all__ = [
     "http_get_bytes",
     "parse_wgc_changes",
     "refresh_wgc",
-    "run_source_ladder",
 ]

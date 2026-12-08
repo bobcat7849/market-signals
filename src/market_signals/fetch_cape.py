@@ -11,7 +11,6 @@ falls back to the committed series or to „nicht verfügbar".
 
 from __future__ import annotations
 
-import calendar
 import math
 from datetime import date
 from pathlib import Path
@@ -21,21 +20,17 @@ import xlrd
 from xlrd.biffh import XLRDError
 
 from . import config
+from .date_utils import month_end
 from .fetch_fred import SourceUnavailable
-from .fetch_prices import SeriesReport
 from .fetch_wgc import (
     BinaryTransport,
     http_get_bytes,
-    run_source_ladder,
 )
 from .snapshot import Observation
+from .source_ladder import FetchedSeries, SeriesReport, run_source_ladder
 
 SHEET_NAME = "Data"
 HEADER_ROW_INDEX = 7  # design §3: header row 8, 1-based
-
-
-def _month_end(year: int, month: int) -> date:
-    return date(year, month, calendar.monthrange(year, month)[1])
 
 
 def _decimal_year_month(value: float) -> tuple[int, int] | None:
@@ -109,7 +104,7 @@ def parse_shiller_cape(body: bytes) -> list[Observation]:
             raise SourceUnavailable(f"Yale/Shiller: non-numeric CAPE at row {row + 1}") from error
         if not math.isfinite(value):
             raise SourceUnavailable(f"Yale/Shiller: non-finite CAPE at row {row + 1}")
-        by_date[_month_end(*year_month)] = value
+        by_date[month_end(*year_month)] = value
 
     observations = [
         Observation(observation_date, by_date[observation_date])
@@ -153,7 +148,7 @@ def refresh_cape(
         snapshot_dir,
         series_id="SHILLER_CAPE",
         url=config.SERIES_BY_ID["SHILLER_CAPE"].url,
-        fetcher=lambda: fetch_shiller_cape(transport=transport, timeout=timeout),
+        fetcher=lambda: FetchedSeries(fetch_shiller_cape(transport=transport, timeout=timeout)),
     )
 
 

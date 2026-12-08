@@ -5,10 +5,14 @@ Snapshot layout (D-05): one ``<series-id>.csv`` per series with the header
 name. Values are ISO dates and numbers; FRED ``.`` markers are dropped here
 (D-19), never forward-filled, so an observation date on the site is always a
 real observation.
+
+This module owns the one CSV reader and the missing-marker set, so the fetch
+layer and the snapshot share exactly one D-19 rule.
 """
 
 from __future__ import annotations
 
+import bisect
 import csv
 import json
 import math
@@ -18,7 +22,7 @@ from pathlib import Path
 
 from . import config
 
-_MISSING_MARKERS = frozenset({"", ".", "NA", "N/A", "NaN"})
+MISSING_MARKERS = frozenset({"", ".", "NA", "N/A", "NaN"})
 
 
 @dataclass(frozen=True, order=True)
@@ -42,7 +46,7 @@ def load_snapshot(directory: Path) -> dict[str, list[Observation]]:
         path = files.get(series_id)
         if path is None or not path.is_file():
             continue
-        observations = _read_series(path)
+        observations = read_series_csv(path)
         if observations:
             snapshot[series_id] = observations
     return snapshot
@@ -71,8 +75,12 @@ def _series_files(directory: Path) -> dict[str, Path]:
     return files
 
 
-def _read_series(path: Path) -> list[Observation]:
-    """Read one CSV, dropping missing markers and duplicate dates."""
+def read_series_csv(path: Path) -> list[Observation]:
+    """Read one ``date,value`` CSV, dropping missing markers and duplicates.
+
+    The single D-19 reader: the snapshot loader and the fetch layer's committed
+    fallbacks both call this function.
+    """
 
     by_date: dict[date, float] = {}
     try:
@@ -89,7 +97,7 @@ def _read_series(path: Path) -> list[Observation]:
         for row in reader:
             raw_date = (row.get(date_field) or "").strip()
             raw_value = (row.get("value") or "").strip()
-            if not raw_date or raw_value in _MISSING_MARKERS:
+            if not raw_date or raw_value in MISSING_MARKERS:
                 continue
             try:
                 observation_date = date.fromisoformat(raw_date)
@@ -103,3 +111,16 @@ def _read_series(path: Path) -> list[Observation]:
         Observation(observation_date, by_date[observation_date])
         for observation_date in sorted(by_date)
     ]
+
+
+def last_on_or_before(
+    observations: list[Observation],
+    target: date,
+) -> Observation | None:
+    """The last observation dated on or before ``target`` (shared §7 rule)."""
+
+    dates = [observation.date for observation in observations]
+    index = bisect.bisect_right(dates, target) - 1
+    if index < 0:
+        return None
+    return observations[index]
