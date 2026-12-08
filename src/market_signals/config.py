@@ -554,3 +554,46 @@ SERIES_SOURCES = SERIES_SOURCES + tuple(
 )
 SERIES_BY_ID = {source.id: source for source in SERIES_SOURCES}
 SERIES_IDS = tuple(source.id for source in SERIES_SOURCES)
+
+
+# --- Fetch layer II (ticket #5; design §3, §5, D-17, D-20) -------------------
+# The WGC workbook URL is a constant with its landing page beside it (D-17);
+# a moved or login-gated URL degrades through the FR-008 ladder. Binance asks
+# one page of 8-hourly funding rates covering the 90-day mean window.
+
+WGC_LANDING_PAGE_URL = "https://www.gold.org/goldhub/data/gold-reserves-by-country"
+WGC_CHANGES_XLSX_URL = (
+    "https://www.gold.org/download/file/7741/Changes_latest_as_of_Nov2026_IFS.xlsx"
+)
+
+BINANCE_FUNDING_BASE = "https://fapi.binance.com/fapi/v1/fundingRate"
+BINANCE_FUNDING_SYMBOL = "BTCUSDT"
+BINANCE_FUNDING_LIMIT = 1000
+BINANCE_FUNDING_WINDOW_DAYS = 90
+
+
+def halving_cycle_month(as_of: date) -> int | None:
+    """Months since the last halving constant, wrapped at 48 (design §5).
+
+    ``None`` before the first halving constant: design §5 states no month for
+    dates the published windows never reach. The projected next halving is the
+    last constant + 48 months, so ``m = 48`` wraps into the next cycle's zero.
+    """
+
+    previous = [halving for halving in HALVING_DATES if halving <= as_of]
+    if not previous:
+        return None
+    start = max(previous)
+    months = (as_of.year - start.year) * 12 + (as_of.month - start.month)
+    if as_of.day < start.day:
+        months -= 1
+    return months % HALVING_CYCLE_MONTHS
+
+
+def halving_score(month: int) -> int | None:
+    """Score one halving-cycle month against the §5 half-open bands."""
+
+    for band in HALVING_BANDS:
+        if band.start_month <= month < band.end_month:
+            return band.score
+    return None
