@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f5ef;
+  --fg: #1d1d1b;
+  --muted: #5d5a52;
+  --line: #c9c4b8;
+  --up: #176b3a;
+  --down: #9b2c2c;
+  --flat: #57534a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 62rem;
+  padding: 1.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+header {
+  border-bottom: 2px solid var(--line);
+  margin-bottom: 1.5rem;
+  padding-bottom: 0.75rem;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+}
+
+nav a,
+footer a,
+.sources a {
+  color: inherit;
+}
+
+.datenstand,
+.intro,
+.unit {
+  color: var(--muted);
+}
+
+.asset {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  margin: 1.5rem 0;
+  padding: 1rem;
+}
+
+.combined {
+  color: var(--muted);
+  margin: 0;
+}
+
+.horizons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0.75rem 0;
+}
+
+.horizon {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  flex: 1 1 12rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.horizon h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.headline {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0.25rem 0 0;
+}
+
+.headline.up {
+  color: var(--up);
+}
+
+.headline.down {
+  color: var(--down);
+}
+
+.headline.flat {
+  color: var(--flat);
+}
+
+.missing-note {
+  background: #fff4d6;
+  border: 1px solid #d9b64a;
+  border-radius: 0.3rem;
+  padding: 0.35rem 0.6rem;
+}
+
+table {
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  width: 100%;
+}
+
+caption {
+  font-weight: 700;
+  padding-bottom: 0.35rem;
+  text-align: left;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  font-size: 0.9rem;
+}
+
+tr.missing td {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.sources {
+  padding-left: 1.2rem;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161616;
+    --fg: #ece9e1;
+    --muted: #b4b0a6;
+    --line: #3d3b36;
+    --up: #6fce93;
+    --down: #e88b8b;
+    --flat: #b4b0a6;
+  }
+
+  .horizon {
+    background: #1f1f1f;
+  }
+
+  .missing-note {
+    background: #3a3115;
+    border-color: #b99a36;
+  }
+}

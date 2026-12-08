@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marktsignale – Methodik</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Methodik</h1>
+    <p class="datenstand">Datenstand: <time datetime="{{ datenstand }}">{{ datenstand }}</time></p>
+    <nav><a href="index.html">Ausblick</a></nav>
+  </header>
+  <main>
+    <p class="intro">Alle Schwellen und Wahrscheinlichkeiten dieser Seite stammen aus derselben Konfiguration, mit der die Ausblick-Zahlen berechnet werden.</p>
+
+    <section id="schwellen">
+      <h2>Indikator-Schwellen</h2>
+      {% for table in threshold_tables %}
+      <h3>{{ table.name }}</h3>
+      <p class="unit">Einheit: {{ table.unit }}</p>
+      <table class="thresholds">
+        <caption>Score-Schwellen für {{ table.name }}</caption>
+        <thead>
+          <tr><th>Wertbereich</th><th>Score</th></tr>
+        </thead>
+        <tbody>
+          {% for band in table.bands %}
+          <tr data-indicator="{{ table.id }}" data-score="{{ band.score }}" data-lower="{{ band.lower }}" data-upper="{{ band.upper }}">
+            <td>{{ band.label }}</td>
+            <td>{{ band.score_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endfor %}
+
+      <p class="note">Bei den Perzentil-Indikatoren (Buffett-Indikator und CAPE) vergleicht der Score den aktuellen Wert mit allen bis zum Datenstand verfügbaren Beobachtungen. Das Perzentil ist der Anteil dieser Beobachtungen, der höchstens so groß ist wie der aktuelle Wert; das Vergleichsfenster wächst nur in die Vergangenheit.</p>
+
+      <h3>Halving-Position</h3>
+      <p class="unit">Einheit: Monate seit dem letzten Halving</p>
+      <table class="thresholds">
+        <caption>Score-Schwellen für die Halving-Position</caption>
+        <thead>
+          <tr><th>Wertbereich</th><th>Score</th></tr>
+        </thead>
+        <tbody>
+          {% for band in halving_bands %}
+          <tr data-indicator="halving_position" data-start="{{ band.start }}" data-end="{{ band.end }}" data-score="{{ band.score }}">
+            <td>{{ band.label }}</td>
+            <td>{{ band.score_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section id="trend">
+      <h2>Trend-Anpassung</h2>
+      <p>Bei den beiden täglichen Gold-Indikatoren verschiebt eine deutliche Bewegung über {{ trend_rules[0].window_days }} Tage den Score um höchstens eine Stufe. Die Schwellen gelten einschließlich.</p>
+      <table class="trend">
+        <caption>Trend-Anpassung je Indikator</caption>
+        <thead>
+          <tr><th>Indikator</th><th>Eine Stufe auf</th><th>Eine Stufe ab</th></tr>
+        </thead>
+        <tbody>
+          {% for trend in trend_rules %}
+          <tr data-indicator="{{ trend.id }}" data-threshold="{{ trend.threshold }}" data-window-days="{{ trend.window_days }}">
+            <td>{{ trend.name }}</td>
+            <td>{{ trend.up_text }}</td>
+            <td>{{ trend.down_text }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section id="wahrscheinlichkeiten">
+      <h2>Kombinierter Score und Wahrscheinlichkeit</h2>
+      <p>Der kombinierte Score ist die Summe der drei Indikator-Scores eines Assets. Die folgende Tabelle bildet ihn auf die Wahrscheinlichkeit einer steigenden Richtung ab. Für eine fallende Richtung gilt 100 minus diesem Wert; ein Score von 0 zeigt „ausgewogen".</p>
+      {% for table in probability_tables %}
+      <h3>{{ table.label }}</h3>
+      <table class="probabilities">
+        <caption>Wahrscheinlichkeit steigend für {{ table.label }}</caption>
+        <thead>
+          <tr><th>Kombinierter Score</th><th>Wahrscheinlichkeit steigend (%)</th></tr>
+        </thead>
+        <tbody>
+          {% for row in table.rows %}
+          <tr data-horizon="{{ table.id }}" data-score="{{ row.score }}" data-probability="{{ row.probability }}">
+            <td>{{ row.score_display }}</td>
+            <td>{{ row.probability }} %</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endfor %}
+    </section>
+
+    <section id="verzoegerung">
+      <h2>Verzögerung der Daten</h2>
+      <p>Jede Reihe wird erst nach ihrer Veröffentlichungsverzögerung verwendet. Das Beobachtungsdatum jeder Zeile auf der Ausblick-Seite ist das Datum der tatsächlich verwendeten Beobachtung.</p>
+      <table class="release-lags">
+        <caption>Veröffentlichungsverzögerung je Reihe</caption>
+        <thead>
+          <tr><th>Reihe</th><th>Quelle</th><th>Verzögerung (Tage)</th></tr>
+        </thead>
+        <tbody>
+          {% for row in release_lags %}
+          <tr data-series="{{ row.id }}" data-lag-days="{{ row.lag_days }}">
+            <td>{{ row.name }}</td>
+            <td>{{ row.source }}</td>
+            <td>{{ row.lag_days }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section id="quellen">
+      <h2>Quellen</h2>
+      <ul class="sources">
+        {% for source in sources %}
+        <li>{{ source.name }} ({{ source.source }}): <a href="{{ source.url }}">{{ source.url }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+  </main>
+  <footer>
+    <p><a href="index.html">Zurück zum Ausblick</a></p>
+  </footer>
+</body>
+</html>

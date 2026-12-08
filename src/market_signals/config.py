@@ -1,0 +1,463 @@
+"""Single source of truth for every constant the pipeline scores with.
+
+The Methodik page is rendered from these same objects (D-06, NFR-005), so a
+threshold change can never drift from the documented table. All numbers are
+the values pinned in ``docs/architecture/design.md`` §5-§6, including the
+half-open ``[left, right)`` band convention from the 2026-12-08 pin.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+# --- Data series and release lags (design §3, D-11) -------------------------
+
+
+@dataclass(frozen=True)
+class SeriesSource:
+    """One raw series in the snapshot and where it comes from."""
+
+    id: str
+    name_de: str
+    source: str
+    url: str
+    release_lag_days: int
+
+
+SERIES_SOURCES: tuple[SeriesSource, ...] = (
+    SeriesSource(
+        "DFII10",
+        "Realzins (10 Jahre, TIPS)",
+        "FRED",
+        "https://fred.stlouisfed.org/series/DFII10",
+        2,
+    ),
+    SeriesSource(
+        "DTWEXBGS",
+        "Handelsgewichteter US-Dollar-Index",
+        "FRED",
+        "https://fred.stlouisfed.org/series/DTWEXBGS",
+        2,
+    ),
+    SeriesSource(
+        "WGC_CB_DEMAND",
+        "Notenbank-Goldnachfrage",
+        "World Gold Council",
+        "https://www.gold.org/goldhub/data/gold-reserves-by-country",
+        70,
+    ),
+    SeriesSource(
+        "M2SL",
+        "Geldmenge M2",
+        "FRED",
+        "https://fred.stlouisfed.org/series/M2SL",
+        30,
+    ),
+    SeriesSource(
+        "BINANCE_FUNDING",
+        "Funding-Rate BTCUSDT",
+        "Binance",
+        "https://fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT",
+        2,
+    ),
+    SeriesSource(
+        "NCBEILQ027S",
+        "Marktkapitalisierung US-Unternehmen",
+        "FRED",
+        "https://fred.stlouisfed.org/series/NCBEILQ027S",
+        75,
+    ),
+    SeriesSource(
+        "GDP",
+        "Bruttoinlandsprodukt der USA",
+        "FRED",
+        "https://fred.stlouisfed.org/series/GDP",
+        35,
+    ),
+    SeriesSource(
+        "T10Y3M",
+        "Zinskurve 10 Jahre minus 3 Monate",
+        "FRED",
+        "https://fred.stlouisfed.org/series/T10Y3M",
+        2,
+    ),
+    SeriesSource(
+        "SHILLER_CAPE",
+        "CAPE nach Shiller",
+        "Yale/Shiller",
+        "http://www.econ.yale.edu/~shiller/data/ie_data.xls",
+        25,
+    ),
+)
+
+SERIES_BY_ID: dict[str, SeriesSource] = {source.id: source for source in SERIES_SOURCES}
+SERIES_IDS: tuple[str, ...] = tuple(source.id for source in SERIES_SOURCES)
+
+
+# --- Score bands (design §5) ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Band:
+    """A half-open score band ``[lower, upper)``; ``None`` means unbounded."""
+
+    lower: float | None
+    upper: float | None
+    score: int
+
+
+REAL_YIELD_BANDS: tuple[Band, ...] = (
+    Band(None, 0.0, 2),
+    Band(0.0, 1.0, 1),
+    Band(1.0, 2.0, 0),
+    Band(2.0, 2.5, -1),
+    Band(2.5, None, -2),
+)
+
+DOLLAR_BANDS: tuple[Band, ...] = (
+    Band(None, 100.0, 2),
+    Band(100.0, 110.0, 1),
+    Band(110.0, 120.0, 0),
+    Band(120.0, 128.0, -1),
+    Band(128.0, None, -2),
+)
+
+CENTRAL_BANK_BANDS: tuple[Band, ...] = (
+    Band(None, -25.0, -2),
+    Band(-25.0, 0.0, -1),
+    Band(0.0, 40.0, 0),
+    Band(40.0, 100.0, 1),
+    Band(100.0, None, 2),
+)
+
+M2_BANDS: tuple[Band, ...] = (
+    Band(None, -2.0, -2),
+    Band(-2.0, 0.0, -1),
+    Band(0.0, 5.0, 0),
+    Band(5.0, 10.0, 1),
+    Band(10.0, None, 2),
+)
+
+FUNDING_BANDS: tuple[Band, ...] = (
+    Band(None, 0.0, 2),
+    Band(0.0, 0.005, 1),
+    Band(0.005, 0.015, 0),
+    Band(0.015, 0.05, -1),
+    Band(0.05, None, -2),
+)
+
+YIELD_CURVE_BANDS: tuple[Band, ...] = (
+    Band(None, -0.75, -2),
+    Band(-0.75, -0.25, -1),
+    Band(-0.25, 0.25, 0),
+    Band(0.25, 1.0, 1),
+    Band(1.0, None, 2),
+)
+
+PERCENTILE_BANDS: tuple[Band, ...] = (
+    Band(None, 30.0, 2),
+    Band(30.0, 45.0, 1),
+    Band(45.0, 70.0, 0),
+    Band(70.0, 88.0, -1),
+    Band(88.0, None, -2),
+)
+
+
+@dataclass(frozen=True)
+class HalvingBand:
+    """A half-open halving-cycle band ``[start_month, end_month)``."""
+
+    start_month: int
+    end_month: int
+    score: int
+
+
+HALVING_BANDS: tuple[HalvingBand, ...] = (
+    HalvingBand(0, 6, 0),
+    HalvingBand(6, 18, 2),
+    HalvingBand(18, 30, 1),
+    HalvingBand(30, 42, -1),
+    HalvingBand(42, 48, 0),
+)
+
+HALVING_DATES: tuple[date, ...] = (
+    date(2012, 11, 28),
+    date(2016, 7, 9),
+    date(2020, 5, 11),
+    date(2024, 4, 19),
+)
+
+HALVING_CYCLE_MONTHS = 48
+
+
+# --- Trend notch rules (design §5, D-08) ------------------------------------
+
+
+@dataclass(frozen=True)
+class TrendRule:
+    """One optional trend step applied after the level score."""
+
+    window_days: int
+    threshold: float
+    mode: str  # "diff" for percentage points, "percent" for relative change
+    unit_de: str
+
+
+TREND_RULES: dict[str, TrendRule] = {
+    "real_yield": TrendRule(90, 0.25, "diff", "Prozentpunkte"),
+    "dollar_index": TrendRule(90, 3.0, "percent", "Prozent"),
+}
+
+
+# --- Indicator metadata (design §5, §11) -----------------------------------
+
+
+@dataclass(frozen=True)
+class IndicatorSpec:
+    """One displayed indicator and how it is derived from snapshot series."""
+
+    id: str
+    asset_id: str
+    name_de: str
+    kind: str
+    series: tuple[str, ...]
+    source_name: str
+    rationale_de: str
+    unit_de: str
+    decimals: int
+    trend: TrendRule | None = None
+
+
+INDICATORS: dict[str, IndicatorSpec] = {
+    "real_yield": IndicatorSpec(
+        id="real_yield",
+        asset_id="gold",
+        name_de="Realzins",
+        kind="level_trend",
+        series=("DFII10",),
+        source_name="FRED",
+        rationale_de="Niedrige Realzinsen senken die Opportunitätskosten von Gold.",
+        unit_de="%",
+        decimals=2,
+        trend=TREND_RULES["real_yield"],
+    ),
+    "dollar_index": IndicatorSpec(
+        id="dollar_index",
+        asset_id="gold",
+        name_de="Dollar-Index",
+        kind="level_trend",
+        series=("DTWEXBGS",),
+        source_name="FRED",
+        rationale_de="Ein starker Dollar belastet Gold, ein schwacher stützt den Preis.",
+        unit_de="Indexpunkte",
+        decimals=2,
+        trend=TREND_RULES["dollar_index"],
+    ),
+    "central_bank_demand": IndicatorSpec(
+        id="central_bank_demand",
+        asset_id="gold",
+        name_de="Notenbank-Goldnachfrage",
+        kind="mean_3m",
+        series=("WGC_CB_DEMAND",),
+        source_name="World Gold Council",
+        rationale_de="Anhaltende Notenbankkäufe stützen den Goldpreis.",
+        unit_de="t pro Monat",
+        decimals=1,
+    ),
+    "halving_position": IndicatorSpec(
+        id="halving_position",
+        asset_id="bitcoin",
+        name_de="Halving-Position",
+        kind="halving",
+        series=(),
+        source_name="Bitcoin-Halving-Termine",
+        rationale_de="Die Halving-Position ordnet Bitcoin in seinen Vierjahreszyklus ein.",
+        unit_de="Monate seit Halving",
+        decimals=0,
+    ),
+    "m2": IndicatorSpec(
+        id="m2",
+        asset_id="bitcoin",
+        name_de="Geldmenge M2",
+        kind="m2_yoy",
+        series=("M2SL",),
+        source_name="FRED",
+        rationale_de="Eine wachsende Geldmenge stützt risikoreiche Anlagen.",
+        unit_de="% gegenüber Vorjahr",
+        decimals=2,
+    ),
+    "funding_rate": IndicatorSpec(
+        id="funding_rate",
+        asset_id="bitcoin",
+        name_de="Funding-Rate",
+        kind="mean_90d",
+        series=("BINANCE_FUNDING",),
+        source_name="Binance",
+        rationale_de="Hohe positive Funding-Sätze zeigen gehebelte Überhitzung.",
+        unit_de="% je 8 h",
+        decimals=4,
+    ),
+    "buffett_indicator": IndicatorSpec(
+        id="buffett_indicator",
+        asset_id="sp500",
+        name_de="Buffett-Indikator",
+        kind="percentile_ratio",
+        series=("NCBEILQ027S", "GDP"),
+        source_name="FRED",
+        rationale_de=(
+            "Eine extreme Marktkapitalisierung im Verhältnis zum BIP spricht für "
+            "niedrigere Renditen."
+        ),
+        unit_de="Perzentil",
+        decimals=1,
+    ),
+    "yield_curve": IndicatorSpec(
+        id="yield_curve",
+        asset_id="sp500",
+        name_de="Zinskurve",
+        kind="level",
+        series=("T10Y3M",),
+        source_name="FRED",
+        rationale_de="Eine inverse Zinskurve geht historisch Abschwüngen voraus.",
+        unit_de="Prozentpunkte",
+        decimals=2,
+    ),
+    "cape": IndicatorSpec(
+        id="cape",
+        asset_id="sp500",
+        name_de="CAPE",
+        kind="percentile_level",
+        series=("SHILLER_CAPE",),
+        source_name="Yale/Shiller",
+        rationale_de="Eine hohe Bewertung (CAPE) spricht für niedrigere künftige Renditen.",
+        unit_de="Perzentil",
+        decimals=1,
+    ),
+}
+
+INDICATOR_ORDER: tuple[str, ...] = tuple(INDICATORS)
+
+
+BANDS: dict[str, tuple[Band, ...]] = {
+    "real_yield": REAL_YIELD_BANDS,
+    "dollar_index": DOLLAR_BANDS,
+    "central_bank_demand": CENTRAL_BANK_BANDS,
+    "m2": M2_BANDS,
+    "funding_rate": FUNDING_BANDS,
+    "yield_curve": YIELD_CURVE_BANDS,
+    "buffett_indicator": PERCENTILE_BANDS,
+    "cape": PERCENTILE_BANDS,
+}
+
+
+def bands_for(indicator_id: str) -> tuple[Band, ...]:
+    """Return the current band table for one indicator."""
+
+    return BANDS[indicator_id]
+
+
+# --- Assets (design §5, §11) ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AssetSpec:
+    id: str
+    name_de: str
+    indicator_ids: tuple[str, ...]
+
+
+ASSETS: tuple[AssetSpec, ...] = (
+    AssetSpec("gold", "Gold", ("real_yield", "dollar_index", "central_bank_demand")),
+    AssetSpec("bitcoin", "Bitcoin", ("halving_position", "m2", "funding_rate")),
+    AssetSpec(
+        "sp500",
+        "S&P 500",
+        ("buffett_indicator", "yield_curve", "cape"),
+    ),
+)
+
+ASSET_BY_ID: dict[str, AssetSpec] = {asset.id: asset for asset in ASSETS}
+
+
+# --- Combined score to direction and Probability (design §6) ----------------
+
+
+@dataclass(frozen=True)
+class HorizonSpec:
+    id: str
+    label_de: str
+
+
+HORIZONS: tuple[HorizonSpec, ...] = (
+    HorizonSpec("1m", "1 Monat"),
+    HorizonSpec("12m", "12 Monate"),
+)
+
+HORIZON_BY_ID: dict[str, HorizonSpec] = {horizon.id: horizon for horizon in HORIZONS}
+
+SCORE_MIN = -6
+SCORE_MAX = 6
+PROBABILITY_MIN = 5
+PROBABILITY_MAX = 95
+
+PROBABILITIES: dict[str, dict[int, int]] = {
+    "1m": {-5: 25, -4: 30, -3: 35, -2: 40, -1: 45, 0: 50, 1: 55, 2: 60, 3: 65, 4: 70, 5: 75},
+    "12m": {-5: 10, -4: 15, -3: 25, -2: 35, -1: 45, 0: 50, 1: 55, 2: 65, 3: 75, 4: 85, 5: 90},
+}
+
+
+def band_score(score: int) -> int:
+    """Clamp a Combined score to its published Score band (design §6)."""
+
+    return max(-5, min(5, score))
+
+
+def probability(score: int, horizon_id: str) -> int:
+    """Look up P(steigend) for a Combined score and clamp to the A-3 bounds."""
+
+    value = PROBABILITIES[horizon_id][band_score(score)]
+    return max(PROBABILITY_MIN, min(PROBABILITY_MAX, value))
+
+
+def probability_rows(horizon_id: str) -> tuple[tuple[int, int], ...]:
+    """All published Combined-score rows for one Horizon, in order."""
+
+    return tuple(
+        (score, probability(score, horizon_id))
+        for score in range(SCORE_MIN, SCORE_MAX + 1)
+    )
+
+
+# --- Methodik context helpers (rendered from this module, D-06) -------------
+
+
+def threshold_tables() -> tuple[dict[str, object], ...]:
+    """Return the §5 threshold tables exactly as the Methodik page renders them."""
+
+    tables: list[dict[str, object]] = []
+    for indicator_id in INDICATOR_ORDER:
+        spec = INDICATORS[indicator_id]
+        if indicator_id not in BANDS:
+            continue
+        tables.append(
+            {
+                "id": indicator_id,
+                "name_de": spec.name_de,
+                "unit_de": spec.unit_de,
+                "bands": bands_for(indicator_id),
+            }
+        )
+    return tuple(tables)
+
+
+def release_lag_rows() -> tuple[SeriesSource, ...]:
+    """Every snapshot series with its release lag, for the Methodik table."""
+
+    return SERIES_SOURCES
+
+
+def sources() -> tuple[SeriesSource, ...]:
+    """Every external source with its URL, for the Methodik Quellen section."""
+
+    return SERIES_SOURCES

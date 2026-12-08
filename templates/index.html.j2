@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marktsignale – Monatlicher Ausblick</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Marktsignale</h1>
+    <p class="datenstand">Datenstand: <time datetime="{{ datenstand }}">{{ datenstand }}</time></p>
+    <nav><a href="methodik.html">Methodik</a></nav>
+  </header>
+  <main>
+    <p class="intro">Monatlicher Ausblick für Gold, Bitcoin und den S&amp;P 500 auf Basis von neun Frühindikatoren.</p>
+    {% for asset in assets %}
+    <section class="asset" id="{{ asset.id }}">
+      <h2>{{ asset.name }}</h2>
+      <p class="combined">Kombinierter Score: {{ asset.combined_score }}</p>
+      <div class="horizons">
+        {% for horizon in asset.horizons %}
+        <div class="horizon">
+          <h3>{{ horizon.label }}</h3>
+          {% if horizon.direction_key == "flat" %}
+          <p class="headline flat">ausgewogen</p>
+          {% else %}
+          <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability }} %</p>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% if asset.available_count < asset.total_count %}
+      <p class="missing-note">{{ asset.available_count }} von {{ asset.total_count }} Indikatoren</p>
+      {% endif %}
+      <table class="indicators">
+        <caption>Indikatoren</caption>
+        <thead>
+          <tr>
+            <th>Indikator</th>
+            <th>Wert</th>
+            <th>Beobachtungsdatum</th>
+            <th>Score</th>
+            <th>Quelle</th>
+            <th>Begründung</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for indicator in asset.indicators %}
+          <tr class="{{ 'missing' if indicator.status == 'missing' else '' }}">
+            <td>{{ indicator.name }}</td>
+            <td>{{ indicator.value_display }}</td>
+            <td>{% if indicator.observation_date %}<time datetime="{{ indicator.observation_date }}">{{ indicator.observation_date }}</time>{% else %}–{% endif %}</td>
+            <td>{{ indicator.score_display }}</td>
+            <td>{{ indicator.source_name }}</td>
+            <td>{% if indicator.status == "missing" %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endfor %}
+  </main>
+  <footer>
+    <p>Schwellen, Wahrscheinlichkeiten und Quellen: <a href="methodik.html">Methodik</a></p>
+  </footer>
+</body>
+</html>
