@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "description": "D-19 fixture: FRED '.' markers must be dropped, never forward-filled.",
+  "series": {
+    "DFII10": {"file": "DFII10.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/DFII10"}
+  }
+}

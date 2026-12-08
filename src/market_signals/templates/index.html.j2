@@ -47,13 +47,13 @@
         </thead>
         <tbody>
           {% for indicator in asset.indicators %}
-          <tr class="{{ 'missing' if indicator.status == 'missing' else '' }}">
+          <tr class="{{ 'missing' if indicator.is_missing else '' }}">
             <td>{{ indicator.name }}</td>
             <td>{{ indicator.value_display }}</td>
             <td>{% if indicator.observation_date %}<time datetime="{{ indicator.observation_date }}">{{ indicator.observation_date }}</time>{% else %}–{% endif %}</td>
             <td>{{ indicator.score_display }}</td>
             <td>{{ indicator.source_name }}</td>
-            <td>{% if indicator.status == "missing" %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}</td>
+            <td>{% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

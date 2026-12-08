@@ -99,4 +99,7 @@ def _read_series(path: Path) -> list[Observation]:
             if not math.isfinite(value):
                 continue
             by_date[observation_date] = value
-    return [Observation(observation_date, by_date[observation_date]) for observation_date in sorted(by_date)]
+    return [
+        Observation(observation_date, by_date[observation_date])
+        for observation_date in sorted(by_date)
+    ]

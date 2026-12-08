@@ -1,3 +1,7 @@
+uv.lock
+src/market_signals.egg-info/
+build/
+dist/
 site/
 .venv/
 __pycache__/

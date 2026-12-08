@@ -12,6 +12,9 @@ dependencies = ["Jinja2==3.1.2"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+market_signals = ["templates/*.j2", "templates/*.css"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

@@ -58,16 +58,17 @@
 
     <section id="trend">
       <h2>Trend-Anpassung</h2>
-      <p>Bei den beiden täglichen Gold-Indikatoren verschiebt eine deutliche Bewegung über {{ trend_rules[0].window_days }} Tage den Score um höchstens eine Stufe. Die Schwellen gelten einschließlich.</p>
+      <p>Bei den beiden täglichen Gold-Indikatoren verschiebt eine deutliche Bewegung im jeweiligen Zeitfenster den Score um höchstens eine Stufe. Die Schwellen gelten einschließlich.</p>
       <table class="trend">
         <caption>Trend-Anpassung je Indikator</caption>
         <thead>
-          <tr><th>Indikator</th><th>Eine Stufe auf</th><th>Eine Stufe ab</th></tr>
+          <tr><th>Indikator</th><th>Zeitfenster</th><th>Eine Stufe auf</th><th>Eine Stufe ab</th></tr>
         </thead>
         <tbody>
           {% for trend in trend_rules %}
           <tr data-indicator="{{ trend.id }}" data-threshold="{{ trend.threshold }}" data-window-days="{{ trend.window_days }}">
             <td>{{ trend.name }}</td>
+            <td>{{ trend.window_days }} Tage</td>
             <td>{{ trend.up_text }}</td>
             <td>{{ trend.down_text }}</td>
           </tr>

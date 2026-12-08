@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import config
-from .indicators import IndicatorReading
+from .indicators import OK, IndicatorReading
 
 STEIGEND = "steigend"
 FALLEND = "fallend"
@@ -44,11 +44,7 @@ class AssetOutlook:
 def combined_score(readings: tuple[IndicatorReading, ...]) -> int:
     """Sum the available Scores; a missing indicator is simply absent (D-13)."""
 
-    return sum(
-        reading.score
-        for reading in readings
-        if reading.score is not None
-    )
+    return sum(reading.score for reading in readings if reading.score is not None)
 
 
 def direction_for(score: int) -> tuple[str, str]:
@@ -89,7 +85,7 @@ def asset_outlook(
     """Assemble one Asset's outlook from its readings."""
 
     score = combined_score(readings)
-    available = sum(1 for reading in readings if reading.status == "ok")
+    available = sum(1 for reading in readings if reading.status == OK)
     horizons = tuple(horizon_outlook(score, horizon) for horizon in config.HORIZONS)
     return AssetOutlook(
         asset=asset,

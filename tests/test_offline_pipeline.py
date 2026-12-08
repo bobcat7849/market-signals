@@ -11,6 +11,7 @@ import hashlib
 import itertools
 import json
 import re
+import shutil
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -19,9 +20,15 @@ from typing import Any
 import pytest
 
 from market_signals import config
-from market_signals.indicators import IndicatorReading, compute_indicator, score_from_bands
+from market_signals.indicators import (
+    MISSING,
+    OK,
+    IndicatorReading,
+    compute_indicator,
+    score_from_bands,
+)
 from market_signals.score import asset_outlook, horizon_outlook
-from market_signals.snapshot import Observation
+from market_signals.snapshot import Observation, load_snapshot
 
 RunCli = Callable[..., tuple[int, Path]]
 
@@ -104,7 +111,10 @@ def test_tc_2_01_full_pipeline_anchor(snapshot_dir: Path, run_cli: RunCli) -> No
         "sp500": {"1m": ("steigend", 55), "12m": ("steigend", 55)},
     }
     for asset_id, horizons in expected_horizons.items():
-        actual = {horizon["id"]: (horizon["direction"], horizon["probability"]) for horizon in assets[asset_id]["horizons"]}
+        actual = {
+            horizon["id"]: (horizon["direction"], horizon["probability"])
+            for horizon in assets[asset_id]["horizons"]
+        }
         assert actual == horizons
 
 
@@ -206,9 +216,7 @@ def test_tc_2_03_trend_notch_steps_and_clamps() -> None:
     real_yield = config.INDICATORS["real_yield"]
 
     def real_yield_reading(reference: float, latest: float) -> IndicatorReading:
-        observations = _observations(
-            {date(2024, 12, 31): reference, date(2025, 3, 31): latest}
-        )
+        observations = _observations({date(2024, 12, 31): reference, date(2025, 3, 31): latest})
         return compute_indicator(real_yield, {"DFII10": observations}, as_of)
 
     # Level +1 plus a fall of 0.30 pp and exactly 0.25 pp -> +2.
@@ -223,9 +231,7 @@ def test_tc_2_03_trend_notch_steps_and_clamps() -> None:
     dollar = config.INDICATORS["dollar_index"]
 
     def dollar_reading(reference: float, latest: float) -> IndicatorReading:
-        observations = _observations(
-            {date(2024, 12, 31): reference, date(2025, 3, 31): latest}
-        )
+        observations = _observations({date(2024, 12, 31): reference, date(2025, 3, 31): latest})
         return compute_indicator(dollar, {"DTWEXBGS": observations}, as_of)
 
     # Level 0 plus a rise of 3.5 % -> -1.
@@ -305,7 +311,7 @@ def test_tc_2_05_expanding_percentile_never_peeks_ahead() -> None:
 
 def _readings(scores: tuple[int, ...]) -> tuple[IndicatorReading, ...]:
     return tuple(
-        IndicatorReading(f"synthetic-{index}", 1.0, date(2025, 1, 1), score, "ok")
+        IndicatorReading(f"synthetic-{index}", 1.0, date(2025, 1, 1), score, OK)
         for index, score in enumerate(scores)
     )
 
@@ -389,7 +395,7 @@ def test_tc_2_08_missing_series_renders_unavailable(
     data = _read_data(out)
     gold = _asset_map(data)["gold"]
     indicators = _indicator_map(gold)
-    assert indicators["real_yield"]["status"] == "missing"
+    assert indicators["real_yield"]["status"] == MISSING
     assert indicators["real_yield"]["value"] is None
     assert indicators["real_yield"]["score"] is None
     assert gold["available_indicators"] == 2
@@ -413,10 +419,7 @@ def test_tc_2_09_iso_dates_and_observation_dates(
     data = _read_data(out)
     assert data["datenstand"] == "2026-06-01"
 
-    indicators = {
-        asset_id: _indicator_map(asset)
-        for asset_id, asset in _asset_map(data).items()
-    }
+    indicators = {asset_id: _indicator_map(asset) for asset_id, asset in _asset_map(data).items()}
     expected_dates = {
         ("gold", "real_yield"): "2026-04-30",
         ("gold", "dollar_index"): "2026-04-30",
@@ -555,3 +558,28 @@ def test_tc_2_13_german_visitor_strings(snapshot_dir: Path, run_cli: RunCli) -> 
     for forbidden in ("Methodology", "rising", "falling"):
         assert forbidden not in text
     # C-002's code/comment/commit half is a review-level criterion, not a test.
+
+
+# --- Review follow-up: D-19 -------------------------------------------------
+
+
+def test_d19_missing_markers_are_dropped_not_forward_filled(tmp_path: Path) -> None:
+    source = Path(__file__).resolve().parent / "fixtures" / "d19"
+    snapshot_dir = tmp_path / "snapshot"
+    shutil.copytree(source, snapshot_dir)
+    snapshot = load_snapshot(snapshot_dir)
+
+    assert [observation.date.isoformat() for observation in snapshot["DFII10"]] == [
+        "2024-12-31",
+        "2025-01-31",
+    ]
+    assert all(observation.value == pytest.approx(0.50) for observation in snapshot["DFII10"])
+
+    reading = compute_indicator(
+        config.INDICATORS["real_yield"],
+        snapshot,
+        date(2025, 4, 19),
+    )
+    assert reading.observation_date == date(2025, 1, 31)
+    assert reading.value == pytest.approx(0.50)
+    assert reading.status == OK

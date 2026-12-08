@@ -424,8 +424,7 @@ def probability_rows(horizon_id: str) -> tuple[tuple[int, int], ...]:
     """All published Combined-score rows for one Horizon, in order."""
 
     return tuple(
-        (score, probability(score, horizon_id))
-        for score in range(SCORE_MIN, SCORE_MAX + 1)
+        (score, probability(score, horizon_id)) for score in range(SCORE_MIN, SCORE_MAX + 1)
     )
 
 

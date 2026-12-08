@@ -14,10 +14,10 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 
 from . import config
-from .indicators import IndicatorReading
+from .indicators import MISSING, IndicatorReading
 from .score import AssetOutlook
 
-TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates"
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 
 JSON_INDENT = 2
 
@@ -111,6 +111,7 @@ def _indicator_view(
         "score": reading.score,
         "score_display": _format_score(reading.score),
         "status": reading.status,
+        "is_missing": reading.status == MISSING,
         "source_name": spec.source_name,
         "rationale": spec.rationale_de,
     }
@@ -118,8 +119,7 @@ def _indicator_view(
 
 def _asset_view(outlook: AssetOutlook) -> dict[str, Any]:
     indicators = tuple(
-        _indicator_view(reading, config.INDICATORS[reading.id])
-        for reading in outlook.readings
+        _indicator_view(reading, config.INDICATORS[reading.id]) for reading in outlook.readings
     )
     horizons = tuple(
         {
@@ -200,9 +200,7 @@ def _data_json(
         "schema": 1,
         "datenstand": datenstand,
         "assets": assets,
-        "horizons": [
-            {"id": horizon.id, "label": horizon.label_de} for horizon in config.HORIZONS
-        ],
+        "horizons": [{"id": horizon.id, "label": horizon.label_de} for horizon in config.HORIZONS],
         "sources": [
             {"name": series.name_de, "source": series.source, "url": series.url}
             for series in config.sources()
@@ -263,8 +261,8 @@ def _trend_rules() -> tuple[dict[str, Any], ...]:
                 "window_days": rule.window_days,
                 "threshold": str(rule.threshold),
                 "threshold_display": threshold,
-                "up_text": f"Änderung ≤ −{threshold} in {rule.window_days} Tagen",
-                "down_text": f"Änderung ≥ +{threshold} in {rule.window_days} Tagen",
+                "up_text": f"Änderung ≤ −{threshold}",
+                "down_text": f"Änderung ≥ +{threshold}",
             }
         )
     return tuple(rows)
