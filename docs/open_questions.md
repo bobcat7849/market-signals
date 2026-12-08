@@ -9,7 +9,7 @@ history.
 **Element:** FR-003  
 **Raised by:** /requirements, 2026-12-08  
 **Blocking:** No  
-**Status:** Open  
+**Status:** Resolved  
 **Assumed:** The nine-indicator set proposed in docs/requirements.md stands as the working default until the user confirms or adjusts it.  
 
 User decision 1 fixed the basis per asset — gold: real yields, dollar, central-bank demand; bitcoin: halving
@@ -21,3 +21,9 @@ Council's monthly XLSX download, a URL that may move; (c) bitcoin's Funding rate
 bitcoin's Backtest window is shorter than the other Assets'. Readings: confirm as proposed; swap the dollar leg
 to the ICE DXY via Yahoo Finance; drop central-bank demand or the Funding rate to reduce fragile sources at the
 cost of a two-indicator Asset.
+
+**Answer:** Confirmed as proposed, including all three adjustments: the FRED trade-weighted broad Dollar index
+(`DTWEXBGS`) instead of the ICE DXY; the World Gold Council XLSX as the central-bank gold demand source, with
+pipeline failure tolerance per FR-008; and the shorter bitcoin Backtest window shown honestly on the site.  
+**Answered by:** bobcat7849, 2026-12-08  
+**Resolved in:** FR-003 with the indicator table in docs/requirements.md  
