@@ -498,9 +498,7 @@ def test_tc_4_12_snapshot_shape_and_meta(tmp_path: Path) -> None:
     assert sorted(path.name for path in raw.iterdir()) == expected_files
 
     meta: Any = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
-    expected_ids = set(config.FRED_SERIES_IDS) | {
-        price.id for price in config.PRICE_SERIES
-    }
+    expected_ids = set(config.FRED_SERIES_IDS) | {price.id for price in config.PRICE_SERIES}
     assert set(meta["series"]) == expected_ids
 
     fred_entry = meta["series"]["DFII10"]

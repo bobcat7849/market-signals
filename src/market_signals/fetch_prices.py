@@ -129,9 +129,7 @@ def yfinance_loader(ticker: str, *, auto_adjust: bool) -> Sequence[PriceBar]:
             or close_value is None
         ):
             continue
-        bars.append(
-            PriceBar(observation_date, open_value, high_value, low_value, close_value)
-        )
+        bars.append(PriceBar(observation_date, open_value, high_value, low_value, close_value))
     return bars
 
 
@@ -148,9 +146,7 @@ def fetch_price_history(
     except SourceUnavailable:
         raise
     except Exception as error:  # yfinance raises assorted errors at its boundary
-        raise SourceUnavailable(
-            f"price history {ticker}: {error.__class__.__name__}"
-        ) from error
+        raise SourceUnavailable(f"price history {ticker}: {error.__class__.__name__}") from error
     by_date = {bar.date: bar.close for bar in bars if math.isfinite(bar.close)}
     observations = [
         Observation(observation_date, by_date[observation_date])
@@ -210,9 +206,7 @@ def _entry(
     }
     if file_name is not None:
         entry["file"] = file_name
-    entry["observation_date"] = (
-        observations[-1].date.isoformat() if observations else None
-    )
+    entry["observation_date"] = observations[-1].date.isoformat() if observations else None
     return entry
 
 
@@ -249,8 +243,7 @@ def refresh_snapshot(
     api_key = load_api_key(environ)
     committed = load_snapshot(snapshot_dir) if snapshot_dir.is_dir() else {}
     committed_prices = {
-        price.id: read_series_csv(snapshot_dir / f"{price.id}.csv")
-        for price in config.PRICE_SERIES
+        price.id: read_series_csv(snapshot_dir / f"{price.id}.csv") for price in config.PRICE_SERIES
     }
     snapshot_dir.mkdir(parents=True, exist_ok=True)
 
@@ -279,9 +272,7 @@ def refresh_snapshot(
                     status=STALE,
                     note_de=note,
                 )
-                reports.append(
-                    SeriesReport(series_id, STALE, previous[-1].date, note)
-                )
+                reports.append(SeriesReport(series_id, STALE, previous[-1].date, note))
             else:
                 entries[series_id] = _entry(
                     source=source.source,
@@ -326,9 +317,7 @@ def refresh_snapshot(
                         status=STALE,
                         note_de=note,
                     )
-                    reports.append(
-                        SeriesReport(price.id, STALE, previous[-1].date, note)
-                    )
+                    reports.append(SeriesReport(price.id, STALE, previous[-1].date, note))
                 else:
                     entries[price.id] = _entry(
                         source="yfinance",
