@@ -460,3 +460,74 @@ def sources() -> tuple[SeriesSource, ...]:
     """Every external source with its URL, for the Methodik Quellen section."""
 
     return SERIES_SOURCES
+
+
+# --- Fetch layer I (ticket #4; design §3, D-02, D-05, D-11) -----------------
+
+
+FRED_API_BASE = "https://api.stlouisfed.org/fred/series/observations"
+FRED_API_KEY_ENV = "FRED_API_KEY"
+FRED_SERIES_IDS: tuple[str, ...] = tuple(
+    series.id for series in SERIES_SOURCES if series.source == "FRED"
+)
+
+COINGECKO_SPOT_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
+SNAPSHOT_META_FILE = "meta.json"
+FETCH_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass(frozen=True)
+class PriceSource:
+    """One outcome/backtest price history (design §3 row P, A-5).
+
+    ``id`` is the snapshot series id the Backtest reads (``PRICE_GOLD`` etc.);
+    ``ticker`` is the Yahoo Finance symbol the fetcher requests.
+    """
+
+    id: str
+    ticker: str
+    name_de: str
+    url: str
+    release_lag_days: int
+
+
+PRICE_SERIES: tuple[PriceSource, ...] = (
+    PriceSource(
+        "PRICE_GOLD",
+        "GC=F",
+        "Goldpreis (Futures)",
+        "https://finance.yahoo.com/quote/GC%3DF",
+        2,
+    ),
+    PriceSource(
+        "PRICE_BITCOIN",
+        "BTC-USD",
+        "Bitcoin-Preis",
+        "https://finance.yahoo.com/quote/BTC-USD",
+        2,
+    ),
+    PriceSource(
+        "PRICE_SP500",
+        "^GSPC",
+        "S&P 500 Index",
+        "https://finance.yahoo.com/quote/%5EGSPC",
+        2,
+    ),
+)
+
+PRICE_BY_TICKER: dict[str, PriceSource] = {price.ticker: price for price in PRICE_SERIES}
+PRICE_BY_ID: dict[str, PriceSource] = {price.id: price for price in PRICE_SERIES}
+PRICE_RELEASE_LAG_DAYS = 2
+
+
+def buffett_ratio(numerator_millions_usd: float, denominator_billions_usd: float) -> float:
+    """Harmonize ``NCBEILQ027S`` (millions) over ``GDP`` (billions) into percent.
+
+    ``500_000`` million USD over ``25_000`` billion USD is 2.0 (200 %), so
+    forgetting either the million/billion conversion or the ×100 fails the
+    published units (design §3 row 7, D-03).
+    """
+
+    if denominator_billions_usd == 0:
+        raise ValueError("GDP denominator must not be zero")
+    return numerator_millions_usd / 1000.0 / denominator_billions_usd * 100.0
