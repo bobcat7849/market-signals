@@ -531,3 +531,26 @@ def buffett_ratio(numerator_millions_usd: float, denominator_billions_usd: float
     if denominator_billions_usd == 0:
         raise ValueError("GDP denominator must not be zero")
     return numerator_millions_usd / 1000.0 / denominator_billions_usd * 100.0
+
+
+# --- Backtest constants (ticket #3; design §3 row P, §7) --------------------
+# Reuses ticket #4's PRICE_SERIES as the single source for the outcome price
+# histories and adds their ids to the snapshot series so ``load_snapshot``
+# reads them. Never redefine a price source here.
+
+OUTCOME_PRICES: dict[str, PriceSource] = {
+    "gold": PRICE_BY_TICKER["GC=F"],
+    "bitcoin": PRICE_BY_TICKER["BTC-USD"],
+    "sp500": PRICE_BY_TICKER["^GSPC"],
+}
+
+HORIZON_DAYS: dict[str, int] = {"1m": 30, "12m": 365}
+
+SCORE_BANDS: tuple[int, ...] = tuple(range(-5, 6))
+
+SERIES_SOURCES = SERIES_SOURCES + tuple(
+    SeriesSource(price.id, price.name_de, "Yahoo Finance", price.url, price.release_lag_days)
+    for price in PRICE_SERIES
+)
+SERIES_BY_ID = {source.id: source for source in SERIES_SOURCES}
+SERIES_IDS = tuple(source.id for source in SERIES_SOURCES)

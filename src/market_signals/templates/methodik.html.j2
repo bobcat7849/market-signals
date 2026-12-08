@@ -99,6 +99,36 @@
       {% endfor %}
     </section>
 
+    <section id="backtest">
+      <h2>Backtest</h2>
+      <p>Der Backtest spielt dieselben Regeln über jeden Monatsultimo im Fenster. Die Trefferquote ist der Anteil der Monate, in denen die vorhergesagte Richtung tatsächlich eintrat. Monate mit kombiniertem Score 0 werden ausgeschlossen, weil sie keine Richtung vorhersagen. Monate, deren Ergebnis über das Datenende hinausreicht, zählen nur für den betroffenen Horizont nicht. Jedes Score-Band erscheint, auch wenn seine Stichprobe 0 ist; kleine Stichproben werden nicht versteckt.</p>
+      {% for table in backtest_tables %}
+      <h3>{{ table.name }}</h3>
+      {% if table.available %}
+      <p class="window">Fenster: {{ table.window_display }}</p>
+      {% for horizon in table.horizons %}
+      <table class="backtest" data-asset="{{ table.id }}" data-horizon="{{ horizon.id }}">
+        <caption>Trefferquote je Score-Band für {{ table.name }} ({{ horizon.label }})</caption>
+        <thead>
+          <tr><th>Score-Band</th><th>Stichprobe n</th><th>Trefferquote</th></tr>
+        </thead>
+        <tbody>
+          {% for row in horizon.rows %}
+          <tr data-asset="{{ table.id }}" data-horizon="{{ horizon.id }}" data-band="{{ row.band }}" data-n="{{ row.sample_size }}" data-hit-rate="{{ row.hit_rate_value }}">
+            <td>{{ row.band_display }}</td>
+            <td>{{ row.sample_size }}</td>
+            <td>{{ row.hit_rate_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endfor %}
+      {% else %}
+      <p class="confidence missing">Backtest nicht verfügbar</p>
+      {% endif %}
+      {% endfor %}
+    </section>
+
     <section id="verzoegerung">
       <h2>Verzögerung der Daten</h2>
       <p>Jede Reihe wird erst nach ihrer Veröffentlichungsverzögerung verwendet. Das Beobachtungsdatum jeder Zeile auf der Ausblick-Seite ist das Datum der tatsächlich verwendeten Beobachtung.</p>

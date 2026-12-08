@@ -1,0 +1,366 @@
+"""Acceptance tests for ticket #3 (QA design TC-3.01..TC-3.08).
+
+Every test drives ``backtest.py`` or the offline CLI with the synthetic
+``tests/fixtures/backtest`` snapshot copied into ``tmp_path``. The expected
+numbers are hand-computed from that fixture (design §7); nothing asserts the
+contents of any shipped ``data/raw`` snapshot (DoR).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from collections.abc import Callable
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from market_signals import config
+from market_signals.backtest import (
+    combined_score_at,
+    price_on_or_before,
+    run_backtest,
+    run_backtests,
+    window_start,
+)
+from market_signals.snapshot import Observation, load_snapshot
+
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "backtest"
+
+RunCli = Callable[..., tuple[int, Path]]
+
+
+@pytest.fixture
+def backtest_snapshot_dir(tmp_path: Path) -> Path:
+    destination = tmp_path / "backtest-snapshot"
+    shutil.copytree(FIXTURE_DIR, destination)
+    return destination
+
+
+@pytest.fixture
+def backtest_snapshot(backtest_snapshot_dir: Path) -> dict[str, list[Observation]]:
+    return load_snapshot(backtest_snapshot_dir)
+
+
+def _read_data(out_dir: Path) -> dict[str, Any]:
+    return json.loads((out_dir / "data.json").read_text(encoding="utf-8"))
+
+
+def _asset_map(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {asset["id"]: asset for asset in data["assets"]}
+
+
+def _bands(asset: dict[str, Any], horizon_id: str) -> dict[int, dict[str, Any]]:
+    backtest = asset["backtest"]
+    assert backtest["available"] is True
+    horizon = next(item for item in backtest["horizons"] if item["id"] == horizon_id)
+    return {row["band"]: row for row in horizon["bands"]}
+
+
+def _append(
+    observations: list[Observation],
+    observation: Observation,
+) -> list[Observation]:
+    return sorted([*observations, observation])
+
+
+def _band_signature(
+    results: dict[str, Any],
+) -> tuple[tuple[str, str, int, int, float | None], ...]:
+    signature = []
+    for asset_id, result in results.items():
+        for horizon in result.horizons:
+            for band in horizon.bands:
+                signature.append(
+                    (asset_id, horizon.horizon_id, band.band, band.sample_size, band.hit_rate)
+                )
+    return tuple(signature)
+
+
+# --- TC-3.01 ----------------------------------------------------------------
+
+# Hand-computed from the fixture: gold's real yield is +1 (0.50) and steps to
+# -2 (2.60) on 2025-06-30, so the Combined score is +2 through 2025-06 and -1
+# from 2025-07 (the 2-day lag hides each month-end observation at that month).
+GOLD_BANDS = {
+    "1m": {-1: (9, 100.0), 2: (30, 76.666667)},
+    "12m": {2: (28, 64.285714)},
+}
+BITCOIN_BANDS = {
+    "1m": {1: (9, 100.0), 2: (6, 100.0), 3: (12, 100.0)},
+    "12m": {1: (9, 100.0), 3: (7, 100.0)},
+}
+SP500_BANDS = {
+    "1m": {-4: (17, 94.117647), -2: (1, 0.0), -1: (1, 0.0)},
+    "12m": {-4: (6, 83.333333), -2: (1, 0.0), -1: (1, 0.0)},
+}
+EXPECTED_BANDS = {
+    "gold": GOLD_BANDS,
+    "bitcoin": BITCOIN_BANDS,
+    "sp500": SP500_BANDS,
+}
+
+
+def test_tc_3_01_hand_computed_replay(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    assets = _asset_map(_read_data(out))
+
+    for asset_id, horizons in EXPECTED_BANDS.items():
+        for horizon_id in ("1m", "12m"):
+            rows = _bands(assets[asset_id], horizon_id)
+            expected = horizons.get(horizon_id, {})
+            for band in config.SCORE_BANDS:
+                row = rows[band]
+                if band in expected:
+                    sample_size, hit_rate = expected[band]
+                    assert row["sample_size"] == sample_size, (asset_id, horizon_id, band)
+                    assert row["hit_rate"] == pytest.approx(hit_rate)
+                else:
+                    assert row["sample_size"] == 0, (asset_id, horizon_id, band)
+                    assert row["hit_rate"] is None
+
+    # The Asset card shows the current band's n and Hit rate next to each
+    # Probability (FR-005): gold's current Combined score is -1 at 2026-05-31.
+    assert assets["gold"]["combined_score"] == -1
+    for horizon in assets["gold"]["horizons"]:
+        if horizon["id"] == "1m":
+            assert horizon["sample_size"] == 9
+            assert horizon["hit_rate"] == pytest.approx(100.0)
+
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    assert "Backtest-Fenster: 2023-01-31 bis 2026-05-31" in index_html
+    assert "Trefferquote 100,0 % · n = 9" in index_html
+
+
+# --- TC-3.02 ----------------------------------------------------------------
+
+
+def test_tc_3_02_release_lag_gating(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    gold = config.ASSET_BY_ID["gold"]
+    may = date(2026, 5, 31)
+    june = date(2026, 6, 30)
+
+    # WGC observation dated 2026-04-01 with its 70-day lag is usable from
+    # 2026-06-10: invisible at the 2026-05 month-end, visible at 2026-06.
+    wgc_snapshot = dict(backtest_snapshot)
+    wgc_snapshot["WGC_CB_DEMAND"] = _append(
+        backtest_snapshot["WGC_CB_DEMAND"], Observation(date(2026, 4, 1), 500.0)
+    )
+    assert combined_score_at(gold, wgc_snapshot, may) == -1
+    assert combined_score_at(gold, wgc_snapshot, june) == 0
+
+    # A 30-day-lag monthly series (M2SL): the 2024-01-15 observation is
+    # invisible on 2024-01-31 and visible on 2024-02-29.
+    bitcoin = config.ASSET_BY_ID["bitcoin"]
+    m2_snapshot = dict(backtest_snapshot)
+    m2_snapshot["M2SL"] = _append(backtest_snapshot["M2SL"], Observation(date(2024, 1, 15), 118.0))
+    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 1, 31)) == 1
+    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 2, 29)) == 2
+
+
+# --- TC-3.03 ----------------------------------------------------------------
+
+
+def test_lookahead_canary_shifted_series_diverges(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    """NFR-004 canary: shifted history must not replay like the real history.
+
+    The second run moves one series' values 12 months into the past, leaking
+    the future into history. A correct per-month cutoff makes the two replays
+    differ; if the cutoff is removed or broken the runs converge and this test
+    fails, exactly as NFR-004 demands.
+    """
+
+    shifted = dict(backtest_snapshot)
+    shifted["DFII10"] = [
+        Observation(observation.date - timedelta(days=365), observation.value)
+        for observation in backtest_snapshot["DFII10"]
+    ]
+
+    original_results = run_backtests(backtest_snapshot)
+    shifted_results = run_backtests(shifted)
+    assert _band_signature(original_results) != _band_signature(shifted_results)
+
+
+# --- TC-3.04 ----------------------------------------------------------------
+
+
+def test_tc_3_04_score_zero_months_excluded(
+    backtest_snapshot: dict[str, list[Observation]],
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    sp500 = config.ASSET_BY_ID["sp500"]
+    # The engineered stretch: CAPE's latest value is its historical minimum
+    # (+2), Buffett's ratio its maximum (-2), the yield curve 0 -> s = 0.
+    for month in (date(2023, 6, 30), date(2024, 6, 30)):
+        assert combined_score_at(sp500, backtest_snapshot, month) == 0
+
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    asset = _asset_map(_read_data(out))["sp500"]
+    for horizon_id in ("1m", "12m"):
+        rows = _bands(asset, horizon_id)
+        assert rows[0]["sample_size"] == 0
+        assert rows[0]["hit_rate"] is None
+    # 19 months have a prediction and an outcome; the 20 s=0 months (plus the
+    # outcome-less last months) never inflate any band.
+    assert sum(row["sample_size"] for row in _bands(asset, "1m").values()) == 19
+
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    assert "Monate mit kombiniertem Score 0 werden ausgeschlossen" in methodik_html
+    assert "keine Richtung vorhersagen" in methodik_html
+
+
+# --- TC-3.05 ----------------------------------------------------------------
+
+
+def test_tc_3_05_horizon_truncation_is_per_horizon(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    assets = _asset_map(_read_data(out))
+
+    # Data end is 2026-05-29: months whose t+365 target lies past it leave the
+    # 12-month Sample size while staying in the 1-month one. Exclusion is per
+    # Horizon, never global.
+    expected = {
+        ("gold", 2): (30, 28),
+        ("bitcoin", 3): (12, 7),
+        ("sp500", -4): (17, 6),
+    }
+    for (asset_id, band), (one_month, twelve_months) in expected.items():
+        rows_1m = _bands(assets[asset_id], "1m")
+        rows_12m = _bands(assets[asset_id], "12m")
+        assert rows_1m[band]["sample_size"] == one_month
+        assert rows_12m[band]["sample_size"] == twelve_months
+        assert rows_12m[band]["sample_size"] < rows_1m[band]["sample_size"]
+    # A band that only exists in the recent window has no 12-month sample at
+    # all, while the same band is measured for 1 month.
+    assert _bands(assets["gold"], "12m")[-1]["sample_size"] == 0
+    assert _bands(assets["gold"], "1m")[-1]["sample_size"] == 9
+
+
+# --- TC-3.06 ----------------------------------------------------------------
+
+
+def test_tc_3_06_windows_rendered_and_computed(
+    backtest_snapshot: dict[str, list[Observation]],
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    assets = _asset_map(_read_data(out))
+
+    expected = {
+        "gold": ("2023-01-31", "2026-05-31"),
+        "bitcoin": ("2024-01-31", "2026-05-31"),
+        "sp500": ("2023-01-31", "2026-05-31"),
+    }
+    for asset_id, (start, end) in expected.items():
+        backtest = assets[asset_id]["backtest"]
+        assert backtest["window_start"] == start
+        assert backtest["window_end"] == end
+
+    # The window is computed, not hard-coded: it equals the first month-end
+    # where the gating indicator is usable (bitcoin's funding needs its
+    # 90-day warm-up, so its window starts later than gold's).
+    prices_gold = backtest_snapshot["PRICE_GOLD"]
+    prices_bitcoin = backtest_snapshot["PRICE_BITCOIN"]
+    assert window_start(
+        config.ASSET_BY_ID["gold"], backtest_snapshot, prices_gold[-1].date
+    ) == date(2023, 1, 31)
+    assert window_start(
+        config.ASSET_BY_ID["bitcoin"], backtest_snapshot, prices_bitcoin[-1].date
+    ) == date(2024, 1, 31)
+    assert (
+        assets["bitcoin"]["backtest"]["window_start"] != assets["gold"]["backtest"]["window_start"]
+    )
+
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    assert "Backtest-Fenster: 2023-01-31 bis 2026-05-31" in index_html
+    assert "Backtest-Fenster: 2024-01-31 bis 2026-05-31" in index_html
+    assert "Fenster: 2024-01-31 bis 2026-05-31" in methodik_html
+    assert "Fenster: 2023-01-31 bis 2026-05-31" in methodik_html
+
+
+# --- TC-3.07 ----------------------------------------------------------------
+
+
+def test_tc_3_07_outcome_price_on_gap_days(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    prices = [
+        Observation(date(2024, 1, 1), 10.0),
+        Observation(date(2024, 1, 8), 12.0),
+    ]
+    # A target inside the gap uses the last available price on or before it.
+    assert price_on_or_before(prices, date(2024, 1, 5)) == Observation(date(2024, 1, 1), 10.0)
+    # A target before the first price has nothing to use.
+    assert price_on_or_before(prices, date(2023, 12, 31)) is None
+
+    # A month with no price at or before it is excluded from the Sample size.
+    gapped = dict(backtest_snapshot)
+    gapped["PRICE_GOLD"] = [
+        observation
+        for observation in backtest_snapshot["PRICE_GOLD"]
+        if observation.date > date(2023, 1, 31)
+    ]
+    result = run_backtest(config.ASSET_BY_ID["gold"], gapped)
+    one_month = result.horizon("1m")
+    assert one_month is not None
+    band = one_month.for_band(2)
+    assert band is not None
+    assert band.sample_size == 29
+
+
+# --- TC-3.08 ----------------------------------------------------------------
+
+_BACKTEST_ROW = re.compile(
+    r'<tr data-asset="([^"]+)" data-horizon="([^"]+)" data-band="(-?\d+)" '
+    r'data-n="(\d+)" data-hit-rate="([^"]*)">'
+)
+
+
+def test_tc_3_08_full_band_table_including_empty_bands(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    rows = [
+        (match.group(1), match.group(2), int(match.group(3)), int(match.group(4)), match.group(5))
+        for match in _BACKTEST_ROW.finditer(methodik_html)
+    ]
+    # Every Asset and Horizon lists every published Score band, even empty.
+    assert len(rows) == len(config.ASSETS) * len(config.HORIZONS) * len(config.SCORE_BANDS)
+    seen = {(asset_id, horizon_id, band) for asset_id, horizon_id, band, _, _ in rows}
+    expected = {
+        (asset.id, horizon.id, band)
+        for asset in config.ASSETS
+        for horizon in config.HORIZONS
+        for band in config.SCORE_BANDS
+    }
+    assert seen == expected
+
+    # Empty bands render honestly instead of being hidden.
+    assert sum(1 for *_, sample_size, _ in rows if sample_size == 0) == 66 - 14
+    sp500_band_zero = [row for row in rows if row[0] == "sp500" and row[2] == 0]
+    assert len(sp500_band_zero) == 2
+    assert all(row[3] == 0 and row[4] == "" for row in sp500_band_zero)
+    assert "Stichprobe n" in methodik_html

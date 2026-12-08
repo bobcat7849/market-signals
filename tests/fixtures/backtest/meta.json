@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "description": "Synthetic monthly/daily snapshot for ticket #3 backtest tests (TC-3.01..TC-3.08). Every expected number is hand-computed from these series; nothing here is shipped data.",
+  "series": {
+    "DFII10": {"file": "DFII10.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/DFII10"},
+    "DTWEXBGS": {"file": "DTWEXBGS.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/DTWEXBGS"},
+    "WGC_CB_DEMAND": {"file": "WGC_CB_DEMAND.csv", "source": "World Gold Council", "url": "https://www.gold.org/goldhub/data/gold-reserves-by-country"},
+    "M2SL": {"file": "M2SL.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/M2SL"},
+    "BINANCE_FUNDING": {"file": "BINANCE_FUNDING.csv", "source": "Binance", "url": "https://fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT"},
+    "NCBEILQ027S": {"file": "NCBEILQ027S.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/NCBEILQ027S"},
+    "GDP": {"file": "GDP.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/GDP"},
+    "T10Y3M": {"file": "T10Y3M.csv", "source": "FRED", "url": "https://fred.stlouisfed.org/series/T10Y3M"},
+    "SHILLER_CAPE": {"file": "SHILLER_CAPE.csv", "source": "Yale/Shiller", "url": "http://www.econ.yale.edu/~shiller/data/ie_data.xls"},
+    "PRICE_GOLD": {"file": "PRICE_GOLD.csv", "source": "Yahoo Finance", "url": "https://finance.yahoo.com/quote/GC%3DF"},
+    "PRICE_BITCOIN": {"file": "PRICE_BITCOIN.csv", "source": "Yahoo Finance", "url": "https://finance.yahoo.com/quote/BTC-USD"},
+    "PRICE_SP500": {"file": "PRICE_SP500.csv", "source": "Yahoo Finance", "url": "https://finance.yahoo.com/quote/%5EGSPC"}
+  }
+}

@@ -27,9 +27,17 @@
           {% else %}
           <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability }} %</p>
           {% endif %}
+          {% if horizon.confidence.available %}
+          <p class="confidence">Trefferquote {{ horizon.confidence.hit_rate_display }} · n = {{ horizon.confidence.sample_size }}</p>
+          {% endif %}
         </div>
         {% endfor %}
       </div>
+      {% if asset.backtest.available %}
+      <p class="window">Backtest-Fenster: {{ asset.backtest.window_display }}</p>
+      {% else %}
+      <p class="confidence missing">Backtest nicht verfügbar</p>
+      {% endif %}
       {% if asset.available_count < asset.total_count %}
       <p class="missing-note">{{ asset.available_count }} von {{ asset.total_count }} Indikatoren</p>
       {% endif %}

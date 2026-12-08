@@ -14,8 +14,9 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 
 from . import config
+from .backtest import AssetBacktest
 from .indicators import MISSING, IndicatorReading
-from .score import AssetOutlook
+from .score import AssetOutlook, HorizonOutlook
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -24,6 +25,7 @@ JSON_INDENT = 2
 
 def render_site(
     outlooks: tuple[AssetOutlook, ...],
+    backtests: dict[str, AssetBacktest],
     run_date: date,
     out_dir: Path,
 ) -> None:
@@ -38,7 +40,9 @@ def render_site(
         keep_trailing_newline=True,
     )
     datenstand = run_date.isoformat()
-    assets_view = tuple(_asset_view(outlook) for outlook in outlooks)
+    assets_view = tuple(
+        _asset_view(outlook, backtests.get(outlook.asset.id)) for outlook in outlooks
+    )
 
     index_html = environment.get_template("index.html.j2").render(
         datenstand=datenstand,
@@ -50,10 +54,11 @@ def render_site(
         halving_bands=_halving_bands(),
         trend_rules=_trend_rules(),
         probability_tables=_probability_tables(),
+        backtest_tables=_backtest_tables(outlooks, backtests),
         release_lags=_release_lag_views(),
         sources=_source_views(),
     )
-    data = _data_json(outlooks, datenstand)
+    data = _data_json(outlooks, backtests, datenstand)
 
     _write_text(out_dir / "index.html", index_html)
     _write_text(out_dir / "methodik.html", methodik_html)
@@ -117,7 +122,45 @@ def _indicator_view(
     }
 
 
-def _asset_view(outlook: AssetOutlook) -> dict[str, Any]:
+def _format_hit_rate(value: float | None) -> str:
+    if value is None:
+        return "–"
+    return f"{value:.1f}".replace(".", ",") + " %"
+
+
+def _band_label_short(band: int) -> str:
+    if band <= -5:
+        return "≤ −5"
+    if band >= 5:
+        return "≥ +5"
+    return f"+{band}" if band > 0 else str(band)
+
+
+def _window_display(backtest: AssetBacktest | None) -> str:
+    if backtest is None or backtest.window_start is None or backtest.window_end is None:
+        return "–"
+    return f"{backtest.window_start.isoformat()} bis {backtest.window_end.isoformat()}"
+
+
+def _confidence(horizon: HorizonOutlook, backtest: AssetBacktest | None) -> dict[str, Any]:
+    if backtest is None or not backtest.available:
+        return {"available": False, "sample_size": None, "hit_rate": None}
+    result = backtest.horizon(horizon.id)
+    band = result.for_band(horizon.band) if result is not None else None
+    if band is None:
+        return {"available": False, "sample_size": None, "hit_rate": None}
+    return {
+        "available": True,
+        "sample_size": band.sample_size,
+        "hit_rate": band.hit_rate,
+        "hit_rate_display": _format_hit_rate(band.hit_rate),
+    }
+
+
+def _asset_view(
+    outlook: AssetOutlook,
+    backtest: AssetBacktest | None,
+) -> dict[str, Any]:
     indicators = tuple(
         _indicator_view(reading, config.INDICATORS[reading.id]) for reading in outlook.readings
     )
@@ -129,6 +172,7 @@ def _asset_view(outlook: AssetOutlook) -> dict[str, Any]:
             "direction_key": horizon.direction_key,
             "probability": horizon.probability,
             "combined_score": horizon.combined_score,
+            "confidence": _confidence(horizon, backtest),
         }
         for horizon in outlook.horizons
     )
@@ -140,6 +184,10 @@ def _asset_view(outlook: AssetOutlook) -> dict[str, Any]:
         "total_count": outlook.total_count,
         "horizons": horizons,
         "indicators": indicators,
+        "backtest": {
+            "available": bool(backtest is not None and backtest.available),
+            "window_display": _window_display(backtest),
+        },
     }
 
 
@@ -164,12 +212,81 @@ def _indicator_data(
     }
 
 
+def _backtest_data(
+    backtest: AssetBacktest | None,
+    outlook: AssetOutlook,
+) -> dict[str, Any]:
+    if backtest is None or not backtest.available:
+        return {
+            "available": False,
+            "window_start": None,
+            "window_end": None,
+            "horizons": [],
+        }
+    horizons = []
+    for result in backtest.horizons:
+        horizons.append(
+            {
+                "id": result.horizon_id,
+                "window_start": _iso(backtest.window_start),
+                "window_end": _iso(backtest.window_end),
+                "bands": [
+                    {
+                        "band": band.band,
+                        "sample_size": band.sample_size,
+                        "hit_rate": None if band.hit_rate is None else round(band.hit_rate, 6),
+                    }
+                    for band in result.bands
+                ],
+                "current_band": next(
+                    (
+                        horizon.band
+                        for horizon in outlook.horizons
+                        if horizon.id == result.horizon_id
+                    ),
+                    None,
+                ),
+            }
+        )
+    return {
+        "available": True,
+        "window_start": _iso(backtest.window_start),
+        "window_end": _iso(backtest.window_end),
+        "horizons": horizons,
+    }
+
+
+def _iso(value: date | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
 def _data_json(
     outlooks: tuple[AssetOutlook, ...],
+    backtests: dict[str, AssetBacktest],
     datenstand: str,
 ) -> dict[str, Any]:
     assets = []
     for outlook in outlooks:
+        backtest = backtests.get(outlook.asset.id)
+        horizons = []
+        for horizon in outlook.horizons:
+            confidence = _confidence(horizon, backtest)
+            horizons.append(
+                {
+                    "id": horizon.id,
+                    "label": horizon.label_de,
+                    "direction": horizon.direction,
+                    "direction_key": horizon.direction_key,
+                    "probability": horizon.probability,
+                    "probability_steigend": horizon.probability_steigend,
+                    "combined_score": horizon.combined_score,
+                    "band": horizon.band,
+                    "sample_size": confidence["sample_size"],
+                    "hit_rate": (
+                        None if confidence["hit_rate"] is None else round(confidence["hit_rate"], 6)
+                    ),
+                }
+            )
         assets.append(
             {
                 "id": outlook.asset.id,
@@ -181,19 +298,8 @@ def _data_json(
                     _indicator_data(reading, config.INDICATORS[reading.id])
                     for reading in outlook.readings
                 ],
-                "horizons": [
-                    {
-                        "id": horizon.id,
-                        "label": horizon.label_de,
-                        "direction": horizon.direction,
-                        "direction_key": horizon.direction_key,
-                        "probability": horizon.probability,
-                        "probability_steigend": horizon.probability_steigend,
-                        "combined_score": horizon.combined_score,
-                        "band": horizon.band,
-                    }
-                    for horizon in outlook.horizons
-                ],
+                "horizons": horizons,
+                "backtest": _backtest_data(backtest, outlook),
             }
         )
     return {
@@ -284,6 +390,48 @@ def _probability_tables() -> tuple[dict[str, Any], ...]:
         }
         for horizon in config.HORIZONS
     )
+
+
+def _backtest_tables(
+    outlooks: tuple[AssetOutlook, ...],
+    backtests: dict[str, AssetBacktest],
+) -> tuple[dict[str, Any], ...]:
+    tables = []
+    for outlook in outlooks:
+        backtest = backtests.get(outlook.asset.id)
+        available = bool(backtest is not None and backtest.available)
+        horizons = []
+        if backtest is not None and available:
+            for result in backtest.horizons:
+                horizons.append(
+                    {
+                        "id": result.horizon_id,
+                        "label": config.HORIZON_BY_ID[result.horizon_id].label_de,
+                        "rows": tuple(
+                            {
+                                "band": band.band,
+                                "band_display": _band_label_short(band.band),
+                                "sample_size": band.sample_size,
+                                "hit_rate": band.hit_rate,
+                                "hit_rate_value": (
+                                    "" if band.hit_rate is None else f"{band.hit_rate:.6f}"
+                                ),
+                                "hit_rate_display": _format_hit_rate(band.hit_rate),
+                            }
+                            for band in result.bands
+                        ),
+                    }
+                )
+        tables.append(
+            {
+                "id": outlook.asset.id,
+                "name": outlook.asset.name_de,
+                "available": available,
+                "window_display": _window_display(backtest),
+                "horizons": tuple(horizons),
+            }
+        )
+    return tuple(tables)
 
 
 def _release_lag_views() -> tuple[dict[str, Any], ...]:

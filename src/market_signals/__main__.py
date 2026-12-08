@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from . import config
+from .backtest import run_backtests
 from .indicators import compute_readings
 from .render import render_site
 from .score import asset_outlook
@@ -55,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     snapshot = load_snapshot(args.from_snapshot)
+    backtests = run_backtests(snapshot)
     outlooks = tuple(
         asset_outlook(asset, compute_readings(asset, snapshot, args.run_date))
         for asset in config.ASSETS
@@ -62,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if all(outlook.available_count == 0 for outlook in outlooks):
         print("no usable indicators in every asset; refusing to publish", file=sys.stderr)
         return 1
-    render_site(outlooks, args.run_date, args.out_dir)
+    render_site(outlooks, backtests, args.run_date, args.out_dir)
     return 0
 
 
