@@ -13,6 +13,15 @@ from datetime import date
 
 # --- Data series and release lags (design §3, D-11) -------------------------
 
+# Shiller's maintained workbook is a config constant with the landing page
+# documented beside it (D-17 pattern, D-22): the former Yale URL is frozen at
+# 2023-10-17, so the maintained file lives on shillerdata.com.
+SHILLER_CAPE_URL = (
+    "https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/"
+    "downloads/0d0587e6-7cac-4f90-aca1-314aab25f4ae/ie_data.xls"
+)
+SHILLER_LANDING_PAGE_URL = "https://shillerdata.com/"
+
 
 @dataclass(frozen=True)
 class SeriesSource:
@@ -85,8 +94,8 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
     SeriesSource(
         "SHILLER_CAPE",
         "CAPE nach Shiller",
-        "Yale/Shiller",
-        "http://www.econ.yale.edu/~shiller/data/ie_data.xls",
+        "Shiller",
+        SHILLER_CAPE_URL,
         25,
     ),
 )
@@ -329,7 +338,7 @@ INDICATORS: dict[str, IndicatorSpec] = {
         name_de="CAPE",
         kind="percentile_level",
         series=("SHILLER_CAPE",),
-        source_name="Yale/Shiller",
+        source_name="Shiller",
         rationale_de="Eine hohe Bewertung (CAPE) spricht für niedrigere künftige Renditen.",
         unit_de="Perzentil",
         decimals=1,

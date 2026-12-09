@@ -1,4 +1,4 @@
-"""Yale/Shiller CAPE fetch layer (legacy BIFF ``.xls`` via xlrd).
+"""Shiller CAPE fetch layer (legacy BIFF ``.xls`` via xlrd).
 
 Design §3 row 9 pins sheet „Data" and header row 8; D-20 pins ``YYYY.MM`` to
 month-end (1871.01 → 1871-01-31, so the 25-day lag never makes a month usable
@@ -67,20 +67,20 @@ def parse_shiller_cape(body: bytes) -> list[Observation]:
     try:
         workbook = xlrd.open_workbook(file_contents=body)
     except XLRDError as error:
-        raise SourceUnavailable("Yale/Shiller: response is not an XLS workbook") from error
+        raise SourceUnavailable("Shiller: response is not an XLS workbook") from error
     if SHEET_NAME not in workbook.sheet_names():
-        raise SourceUnavailable("Yale/Shiller: workbook has no Data sheet")
+        raise SourceUnavailable("Shiller: workbook has no Data sheet")
     sheet = workbook.sheet_by_name(SHEET_NAME)
     if sheet.nrows <= HEADER_ROW_INDEX:
-        raise SourceUnavailable("Yale/Shiller: Data sheet has no header row 8")
+        raise SourceUnavailable("Shiller: Data sheet has no header row 8")
 
     headers = [
         str(sheet.cell_value(HEADER_ROW_INDEX, column)).strip() for column in range(sheet.ncols)
     ]
     if "Date" not in headers:
-        raise SourceUnavailable("Yale/Shiller: Data sheet has no Date column")
+        raise SourceUnavailable("Shiller: Data sheet has no Date column")
     if "CAPE" not in headers:
-        raise SourceUnavailable("Yale/Shiller: Data sheet has no CAPE column")
+        raise SourceUnavailable("Shiller: Data sheet has no CAPE column")
     date_column = headers.index("Date")
     cape_column = headers.index("CAPE")
 
@@ -92,7 +92,7 @@ def parse_shiller_cape(body: bytes) -> list[Observation]:
             continue
         year_month = _date_cell(sheet, row, date_column, datemode)
         if year_month is None:
-            raise SourceUnavailable(f"Yale/Shiller: invalid date at row {row + 1}")
+            raise SourceUnavailable(f"Shiller: invalid date at row {row + 1}")
         raw_value = sheet.cell_value(row, cape_column)
         if raw_value is None or (
             isinstance(raw_value, str) and raw_value.strip() in {"", "NA", "N/A"}
@@ -101,9 +101,9 @@ def parse_shiller_cape(body: bytes) -> list[Observation]:
         try:
             value = float(raw_value)
         except (TypeError, ValueError) as error:
-            raise SourceUnavailable(f"Yale/Shiller: non-numeric CAPE at row {row + 1}") from error
+            raise SourceUnavailable(f"Shiller: non-numeric CAPE at row {row + 1}") from error
         if not math.isfinite(value):
-            raise SourceUnavailable(f"Yale/Shiller: non-finite CAPE at row {row + 1}")
+            raise SourceUnavailable(f"Shiller: non-finite CAPE at row {row + 1}")
         by_date[month_end(*year_month)] = value
 
     observations = [
@@ -111,7 +111,7 @@ def parse_shiller_cape(body: bytes) -> list[Observation]:
         for observation_date in sorted(by_date)
     ]
     if not observations:
-        raise SourceUnavailable("Yale/Shiller: no usable CAPE observations")
+        raise SourceUnavailable("Shiller: no usable CAPE observations")
     return observations
 
 
@@ -122,17 +122,15 @@ def fetch_shiller_cape(
 ) -> list[Observation]:
     """Fetch the Shiller workbook with exactly one request (C-003)."""
 
-    url = config.SERIES_BY_ID["SHILLER_CAPE"].url
+    url = config.SHILLER_CAPE_URL
     try:
         response = transport(url, timeout)
     except SourceUnavailable:
         raise
     except (OSError, TimeoutError) as error:
-        raise SourceUnavailable(
-            f"Yale/Shiller: request failed ({error.__class__.__name__})"
-        ) from error
+        raise SourceUnavailable(f"Shiller: request failed ({error.__class__.__name__})") from error
     if response.status != 200:
-        raise SourceUnavailable(f"Yale/Shiller: HTTP {response.status}")
+        raise SourceUnavailable(f"Shiller: HTTP {response.status}")
     return parse_shiller_cape(response.body)
 
 
@@ -147,7 +145,7 @@ def refresh_cape(
     return run_source_ladder(
         snapshot_dir,
         series_id="SHILLER_CAPE",
-        url=config.SERIES_BY_ID["SHILLER_CAPE"].url,
+        url=config.SHILLER_CAPE_URL,
         fetcher=lambda: FetchedSeries(fetch_shiller_cape(transport=transport, timeout=timeout)),
     )
 

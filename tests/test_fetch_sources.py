@@ -457,3 +457,24 @@ def test_tc_5_08_wgc_url_is_a_config_constant(monkeypatch: pytest.MonkeyPatch) -
     assert calls == ["https://example.test/Changes_changes.xlsx"]
     assert config.WGC_LANDING_PAGE_URL == config.SERIES_BY_ID["WGC_CB_DEMAND"].url
     assert config.WGC_LANDING_PAGE_URL != config.WGC_CHANGES_XLSX_URL
+
+
+def test_cape_url_is_a_config_constant(monkeypatch: pytest.MonkeyPatch) -> None:
+    pinned = (
+        "https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/"
+        "downloads/0d0587e6-7cac-4f90-aca1-314aab25f4ae/ie_data.xls"
+    )
+    assert config.SHILLER_CAPE_URL == pinned
+    assert config.SERIES_BY_ID["SHILLER_CAPE"].url == pinned
+    assert config.SHILLER_LANDING_PAGE_URL == "https://shillerdata.com/"
+    assert config.SHILLER_LANDING_PAGE_URL != config.SHILLER_CAPE_URL
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        config,
+        "SHILLER_CAPE_URL",
+        "https://example.test/ie_data.xls",
+    )
+    fetch_shiller_cape(transport=_binary_transport(body=CAPE_BODY, calls=calls))
+
+    assert calls == ["https://example.test/ie_data.xls"]
