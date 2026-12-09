@@ -5,7 +5,11 @@ assumptions A-1–A-6), `docs/glossary.md`, and the resolved OQ-001 (indicator s
 `docs/open_questions.md:25-27`). All vocabulary follows `docs/glossary.md`. This design changes no
 requirement: it fixes the values the requirements delegated to design time (indicator thresholds,
 the score-to-Probability mapping per A-3, verified series ids per the indicator table note
-„Series ids and years are indicative; design verifies each one").
+„Series ids and years are indicative; design verifies each one"). The 2026-12-09 user-approved change
+(D-23) is the one exception: the displayed Probability becomes the measured Backtest frequency,
+superseding A-3's fixed mapping. The requirements wording that implies (A-3's monotonicity and
+fixed mapping, FR-004's „most likely direction", C-005's two-source framing, glossary
+„Probability") is flagged to the user for approval — no requirements file is changed here.
 
 ## 1. Problem
 
@@ -19,9 +23,9 @@ figure — with no server, no cost, and no black box (C-001, C-005, C-007).
 One scheduled GitHub Actions workflow runs a Python pipeline on the first day of each month
 (A-6) and on manual dispatch. The pipeline fetches all free inputs (FR-002), writes them to a
 committed raw-data snapshot, computes the nine indicator readings and Scores, sums each Asset's
-Combined score, maps it through a fixed, published band table to the headline Probability for
-both Horizons (C-005), replays the same rules over ~20 years for the Backtest confidence
-(C-004, FR-005), and renders a static German site (C-002, C-006) that GitHub Pages serves.
+Combined score, replays the same rules over ~20 years (C-004, FR-005) and reads each Horizon's
+headline Probability from that one replay — the measured Hit rate of the current Score band
+(D-23, C-005) — and renders a static German site (C-002, C-006) that GitHub Pages serves.
 
 ```
 cron 17 5 1 * * ─┐                         ┌─ commit refreshed data/raw to main
@@ -30,8 +34,8 @@ workflow_dispatch┴─> Actions job (ubuntu) ─┤
                      fetch (FRED·WGC·Yale·Binance·yfinance·CoinGecko)
                        → raw-data snapshot data/raw (CSV + meta.json)
                        → indicators.py  (values + Scores, release-lag gated)
-                       → score.py       (Combined score, band, direction, Probability)
-                       → backtest.py    (monthly replay → hit rate, Sample size, window)
+                       → score.py       (Combined score, band, direction)
+                       → backtest.py    (monthly replay → hit rate = Probability, Sample size, window)
                        → render.py      (index.html, methodik.html, data.json, styles.css)
 ```
 
@@ -100,10 +104,12 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   snapshot is the FR-008 stale fallback. Trade-off: the repo grows by a few hundred KB per year —
   accepted at C-007's zero cost.
 - **D-06 Rendering: server-side Jinja2 templates, zero client-side JavaScript, and the Methodik
-  page renders its threshold and Probability tables **from the same config constants the code
+  page renders its threshold tables **from the same config constants the code
   scores with**.** Rationale: C-006 (static-baked), NFR-002 (≤500 KB first load is trivial
   without JS), NFR-005 (methodology can never drift from the code because both read one
-  config). Trade-off: no interactivity/charts in v1 — already A-4.
+  config). Trade-off: no interactivity/charts in v1 — already A-4. (D-23: the Probability no
+  longer comes from config — the Methodik page renders the measured band tables and the D-23
+  rules instead; every threshold table stays config-driven.)
 - **D-07 Scoring model: two transparent threshold classes** (§5): fixed absolute bands for
   level/flow indicators, fixed percentile cuts with an expanding (lookahead-free) reference
   window for the two valuation indicators; an optional one-notch trend adjustment for the two
@@ -121,7 +127,9 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   would misrepresent the (backtest-visible) fact that slow indicators carry almost no 30-day
   power; two published tables keep the model transparent while letting each Horizon's headline
   reflect its horizon. Trade-off: twice the mapping constants — both are published, so
-  transparency is kept.
+  transparency is kept. **Superseded 2026-12-09 by D-23** (user-approved): the two fixed tables no
+  longer produce the displayed Probability; the direction rule and the band pooling survive, the
+  table percentages and the monotonicity rationale die.
 - **D-10 Backtest: monthly replay grid, release-lag-gated observations (§7), rolling 30/365-day
   price outcomes from the month-end, per-(Asset, Horizon, Score-band) Sample size and Hit
   rate.** Rationale: C-004 (per-Asset window), NFR-004 (no lookahead), FR-005 (window, Sample
@@ -235,6 +243,46 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   accepted: a genuinely delayed-but-live source carries the stale note a few extra weeks —
   the honest direction of error; the run-level blackout exit and the stale→missing
   semantics are unchanged.
+- **D-23 Calibrated Probability: the displayed Probability is the measured Hit rate of the current
+  Score band and Horizon, taken from the same Backtest pass that produces the Trefferquote
+  (pinned 2026-12-09; user-approved change of the same day; serves FR-004, FR-005, NFR-005,
+  C-005).** The fixed band tables (D-09) stop producing the headline number, with no prior and
+  no fallback: a fallback would fire exactly in the thin bands where the honest answer is
+  „keine Aussage" (live gold's n = 2 would display the pinned 70/85 % the user rejected).
+  Rules, each with one owner:
+  - *Frequency:* `probability = hit_rate(band, horizon)` — the share of the band's past months in
+    which the band's predicted direction occurred. Within a Score band every month predicts the
+    same direction (band values share a sign), so the Hit rate is already the direction-consistent
+    probability; the old `100 − P(steigend)` flip dies with `probability_steigend`.
+  - *One pass:* `run_backtests(snapshot, run_date)` runs once (as today) and the same
+    `BandResult.hit_rate` feeds both the headline Probability and the Trefferquote — the lookup
+    `render._confidence` already performs. Probability and Trefferquote are the same number with
+    the same data basis by construction; no second replay, no re-derivation from counts.
+  - *Minimum sample:* a band with `n < 20` shows no frequency — Hit rate and Probability both
+    „–", the Sample size still displayed (D-10's „never hide a small n" keeps its letter).
+    Rationale: at n = 20 the 95 % interval around a share near 50 % is ≈ ±22 percentage points,
+    the widest at which a displayed percentage still says something; judged against the live
+    run 2 distributions (gold's current band n = 2, populated bands n = 20–146), the gate
+    suppresses exactly the thin cells while every well-populated band keeps its number.
+  - *Bounds (A-3's clamp survives):* the frequency is clamped to 5–95 % at that one derivation
+    point — an empirical 100 %/0 % displays as 95 %/5 %, because twenty hits out of twenty is
+    not certainty. Probability and Trefferquote read the same derived value, so both display the
+    clamped number and stay identical. Trade-off: the raw 100,0 %/0,0 % never displays —
+    recomputable from the committed snapshot; the bound gets one Methodik sentence (NFR-005).
+  - *Bands stay pooled:* {−6,−5} → −5 and {+5,+6} → +5 (glossary „Score band", `band_score`).
+    The calibration unit is the Score band — the same unit the Trefferquote tables publish;
+    splitting the extremes would thin exactly the smallest cells further.
+  - *Ausgewogen:* a Combined score of 0 shows „ausgewogen" with no percentage — §7 excludes
+    s = 0 months from the replay, so no frequency exists; the old table's 50 placeholder dies
+    (`data.json`'s `probability` is null there, matching the live bitcoin case).
+  - *No Backtest → no Probability:* §8 step 3's „score-based Probability still publishes" is
+    superseded — without a price history there is no measured frequency; the direction alone
+    publishes and the headline probability is „–".
+  Trade-offs, accepted: the headline can carry a probability under 50 % — the honest calibration
+  of the model's call (live S&P at 12 Monate: fallend 18,6 %); thin bands and fresh windows show
+  „–" instead of a hand-picked number; the requirements wording implied above (A-3's
+  monotonicity and fixed mapping, FR-004's „most likely direction", C-005's two-source framing,
+  glossary „Probability") is flagged for the user's edit, not changed by this design.
 
 ## 5. Scoring model (values fixed by this design; Methodik renders these tables from config)
 
@@ -310,18 +358,13 @@ readings) is unaffected.
 
 Combined score `s` = sum of the Asset's three Scores (−6…+6); a missing indicator is simply
 absent from the sum (D-13) and the page says so. Direction: `s > 0` steigend, `s < 0` fallend,
-`s = 0` „ausgewogen" (A-2). Score bands `{−6,−5}` and `{+5,+6}` share one Probability (glossary,
-„Score band"):
-
-| s | ≤ −5 | −4 | −3 | −2 | −1 | 0 | +1 | +2 | +3 | +4 | ≥ +5 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| P(steigend), 1 Monat | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 | 65 | 70 | 75 |
-| P(steigend), 12 Monate | 10 | 15 | 25 | 35 | 45 | 50 | 55 | 65 | 75 | 85 | 90 |
-
-All values inside 5–95 % (A-3); both mappings are strictly monotone. The headline shows the
-direction-consistent number: for `s < 0` it prints `100 − P(steigend)` as the fallend
-Probability (e.g. s = −2 → „fallend, 65 %" at 12 Monate). Both tables are rendered on the
-Methodik page from the same config the code uses (D-06).
+`s = 0` „ausgewogen" with no percentage (A-2, D-23). Score bands `{−6,−5}` and `{+5,+6}` stay
+pooled (glossary „Score band"). The displayed Probability is **D-23's calibrated frequency**:
+the Hit rate of the current band and Horizon from the one §7 replay pass, clamped to 5–95 %
+(A-3), displayed only from `n ≥ 20`, shown beside the Trefferquote and Sample size it equals
+(FR-005) — the same number, the same data basis. The Methodik page carries no fixed Probability
+table anymore: its per-band `n` and Hit rate tables (§7) are the mapping, and its text names the
+D-23 rules (NFR-005).
 
 ## 7. Backtest (FR-005, C-004, C-005, NFR-004)
 
@@ -365,7 +408,9 @@ price on or before the target date; months whose outcome reaches past the data e
 per Horizon. Aggregate per (Asset, Horizon, band): Sample size `n` and Hit rate (share of
 months where the predicted direction occurred; `s = 0` months excluded — no prediction to hit).
 The Asset card shows the **current** band's `n`, Hit rate, and the window next to each
-Probability (FR-005); the Methodik page lists every band's `n` and Hit rate per Asset.
+Probability (FR-005) — and that Hit rate **is** the headline Probability (D-23): one replay pass
+produces both numbers, bands with `n < 20` show „–" for both while their `n` stays displayed;
+the Methodik page lists every band's `n` and Hit rate per Asset.
 The same lag rule produces the current headline, so the Backtest replays exactly what the site
 does today (C-005: „the same signals").
 
@@ -381,8 +426,9 @@ Ladder per source, never per run:
    note; Backtest runs on the stale series.
 3. **No committed snapshot either** → the indicator row renders „nicht verfügbar", is excluded
    from the Combined score, and the Asset card states „2 von 3 Indikatoren"; price-history loss
-   additionally blanks the confidence block („Backtest nicht verfügbar") while the score-based
-   Probability still publishes.
+   additionally blanks the confidence block („Backtest nicht verfügbar") and the Probability
+   (D-23: without a replay there is no measured frequency, so the headline shows „–"); the
+   score-based direction still publishes.
 4. **Hard failure (exit 1, no deploy)** only when every Asset would have zero usable indicators
    — total blackout. Pages then keeps serving last month's deployment and the failed scheduled
    run emails the Maintainer.
@@ -404,14 +450,16 @@ frozen-but-answering source (D-22) are the anticipated residents of step 2.
 src/market_signals/
   __main__.py    # CLI: --from-snapshot DIR | live fetch; --run-date YYYY-MM-DD; exit codes (§8)
   config.py      # single source of truth: assets, indicators, §5 thresholds, halving dates,
-                 #   release lags, §6 Probability tables, source URLs, German one-line rationales
+                 #   release lags, §6 band pooling, the D-23 minimum-sample constant, source URLs,
+                 #   German one-line rationales
   fetch_fred.py, fetch_prices.py, fetch_wgc.py, fetch_cape.py, fetch_binance.py
                  # one fetch module per source family → normalized (date, value) frames + metadata
   source_ladder.py # the shared §8 ladder per source: fetch → stale snapshot → missing
   date_utils.py    # shared month_end helper (Shiller month-end mapping, backtest grid)
   snapshot.py    # data/raw CSV + meta.json read/write; stale-fallback resolution (§8)
   indicators.py  # pure: (frames, as-of) → per-indicator value, observation date, Score, status
-  score.py       # pure: scores → Combined score, band, direction, Probabilities (§6)
+  score.py       # pure: scores → Combined score, band, direction; Probability = the same-pass
+                 #   band Hit rate (D-23), passed in — score.py never imports backtest
   backtest.py    # pure: monthly replay → per-band n, Hit rate, window (§7)
   render.py      # pure: results + config → site/ (index.html, methodik.html, data.json, styles.css)
 templates/       # Jinja2 (German site content, C-002)
@@ -455,13 +503,16 @@ is pure and offline-testable. No `scripts/` directory exists (D-14).
 ## 11. Site contents (C-002, C-006; German)
 
 - `index.html` — Datenstand in the header on every page (FR-007); one section per Asset with:
-  the two Horizon headlines (direction + Probability), the confidence line per Horizon
-  (Hit rate, Sample size, window from §7), the three indicator rows — Wert, Beobachtungsdatum,
+  the two Horizon headlines (direction + Probability — D-23's measured frequency, one decimal,
+  „–" below the minimum n, no percentage at „ausgewogen"), the confidence line per Horizon
+  (Hit rate, Sample size, window from §7 — the Hit rate identical to the headline Probability),
+  the three indicator rows — Wert, Beobachtungsdatum,
   Score, one-line German rationale (FR-003) — plus any stale/missing notes (§8).
-- `methodik.html` — in German: the §5 threshold tables, the §6 Probability tables, the Backtest
+- `methodik.html` — in German: the §5 threshold tables, the D-23 explanation of where the
+  Probability comes from (measured band Hit rate, minimum n, 5–95 % bounds), the Backtest
   description with windows and the `s = 0` exclusion rule, all band tables (n, Hit rate), the
   release-lag list, and a Quellen section naming every source and its URL (NFR-005).
-  All tables render from `config.py` (D-06).
+  All threshold tables render from `config.py` (D-06).
 - `data.json` — machine-readable mirror of every displayed number: Datenstand, per Asset the
   indicators (id, value, observation date, Score, status), per Horizon direction, Probability,
   band, n, Hit rate, window, and source URLs (FR-002/NFR-005 traceability).
@@ -479,7 +530,10 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 
 - **Indicator units:** each §5 band edge, trend notch, halving seams, expanding-percentile
   correctness (a later-added high value must not change an earlier month's percentile).
-- **Score/probability units:** §6 table lookups, direction rule, clamp bounds.
+- **Score/probability units:** direction rule, band pooling, D-23's gate and clamp — plus the
+  same-number pin: the offline CLI's `data.json` must show every Horizon's `probability` equal
+  to the current band's `hit_rate` (one pass), and a hand-computed mini-history fixture pins the
+  exact displayed value, the n = 19/20 gate boundary, and the 95/5 clamp.
 - **Backtest:** a hand-computed mini-history fixture → exact n, Hit rate, window; release-lag
   gating (an observation inside its lag is invisible at `t`); **the NFR-004 canary**: run the
   Backtest twice, once with a series whose values are date-shifted 12 months into the past
@@ -512,7 +566,7 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 | FR-001 monthly self-update | §10 schedule + dispatch (D-12) |
 | FR-002 data acquisition + snapshot | §3, D-05, `snapshot.py` |
 | FR-003 indicator display | §5, §11 index rows (D-06) |
-| FR-004 direction + Probability | §6 (D-09) |
+| FR-004 direction + Probability | §6 (D-09 direction/bands, D-23 probability) |
 | FR-005 backtest confidence | §7, §11 confidence lines |
 | FR-006 German static site | §11 (C-002), Pages deploy (D-04) |
 | FR-007 Datenstand + observation dates | §11, D-11, §8 stale labels |
@@ -521,7 +575,7 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 | NFR-002 page weight | §11, §12 test |
 | NFR-003 reproducibility | D-05, D-16, §12 test |
 | NFR-004 backtest integrity | D-10, D-11, §7, §12 canary |
-| NFR-005 traceability | D-06, §11 Methodik from config |
+| NFR-005 traceability | D-06 (thresholds), D-23 (Probability provenance), §11 Methodik |
 | C-001…C-007 | D-04/D-12, C-002 §11, §3 request budget, §7 windows, §6 C-005, D-06 C-006, D-05 C-007 |
 
 ## 14. Task breakdown (children of issue #1)
@@ -541,5 +595,6 @@ Blocking edges: #1.2/#1.3/#1.4 need #1.1's snapshot seam and render path; #1.5 n
 
 Charts and interactivity (A-4), custom domain, legal pages (Impressum/Datenschutz — the
 Maintainer may add them as static pages later), alerting beyond GitHub's default failed-run
-email, any model calibration beyond the published tables (C-005 forbids black boxes), live
+email, any shrinkage or smoothing of the measured frequencies beyond D-23's gate and clamp (C-005
+forbids black boxes — the displayed number stays the measured share), live
 intraday data, and non-German content.
