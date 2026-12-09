@@ -60,6 +60,15 @@ def _bands(asset: dict[str, Any], horizon_id: str) -> dict[int, dict[str, Any]]:
     return {row["band"]: row for row in horizon["bands"]}
 
 
+def _sample_sizes(assets: dict[str, dict[str, Any]]) -> dict[tuple[str, str, int], int]:
+    return {
+        (asset_id, horizon_id, band): row["sample_size"]
+        for asset_id, asset in assets.items()
+        for horizon_id in ("1m", "12m")
+        for band, row in _bands(asset, horizon_id).items()
+    }
+
+
 def _append(
     observations: list[Observation],
     observation: Observation,
@@ -393,32 +402,44 @@ def test_mid_month_datenstand_ends_window_at_run_date(
     assert _band_signature(mid_month) == _band_signature(last_month_end)
 
 
-def test_rerun_past_datenstand_never_simulates_later_months(
+def test_rerun_past_datenstand_reproduces_the_truncated_grid(
     backtest_snapshot_dir: Path,
+    tmp_path: Path,
     run_cli: RunCli,
 ) -> None:
-    """NFR-004: a rerun counts only months the requested Datenstand could know.
+    """NFR-004: a past Datenstand reproduces exactly the counts it knew.
 
-    The snapshot is extended past 2026-04-30 with May/June 2026 prices. A run
-    dated 2026-04-30 must keep its grid at that Datenstand — the newer prices
-    exist (the late run uses them) but the early run's counts stay the past
-    counts. Under the old grid (derived from the price data end) both runs
-    would simulate the same months.
+    The early run (2026-04-30) is the truncated-grid reference: its simulated
+    months stop at the Datenstand. The truncated snapshot cuts every series at
+    2026-04-30 — exactly the data that run could know — so replaying it from
+    the later 2026-06-30 Datenstand must reproduce the early counts band for
+    band, not add a differential. Under the old data-end-derived grid the
+    window ran to `month_end(price data end)` (2026-05-31) and the late window
+    to 2026-04-30, so both pins below fail.
     """
 
-    for series_id in ("PRICE_GOLD", "PRICE_BITCOIN", "PRICE_SP500"):
-        with (backtest_snapshot_dir / f"{series_id}.csv").open("a", encoding="utf-8") as handle:
-            handle.write("2026-05-30,1000.0\n2026-06-30,1000.0\n")
-
     early_code, early_out = run_cli(backtest_snapshot_dir, out_name="early", run_date="2026-04-30")
-    late_code, late_out = run_cli(backtest_snapshot_dir, out_name="late", run_date="2026-06-30")
     assert early_code == 0
-    assert late_code == 0
     early = _asset_map(_read_data(early_out))
-    late = _asset_map(_read_data(late_out))
-    assert early["gold"]["backtest"]["window_end"] == "2026-04-30"
-    assert late["gold"]["backtest"]["window_end"] == "2026-06-30"
+    for asset in early.values():
+        assert asset["backtest"]["window_end"] == "2026-04-30"
 
-    early_counts = sum(row["sample_size"] for row in _bands(early["gold"], "1m").values())
-    late_counts = sum(row["sample_size"] for row in _bands(late["gold"], "1m").values())
-    assert late_counts > early_counts
+    truncated_dir = tmp_path / "truncated"
+    shutil.copytree(backtest_snapshot_dir, truncated_dir)
+    cutoff = date(2026, 4, 30)
+    for csv_path in truncated_dir.glob("*.csv"):
+        lines = csv_path.read_text(encoding="utf-8").splitlines()
+        kept = [
+            line
+            for line in lines[1:]
+            if line and date.fromisoformat(line.split(",", 1)[0]) <= cutoff
+        ]
+        csv_path.write_text("\n".join([lines[0], *kept]) + "\n", encoding="utf-8")
+
+    late_code, late_out = run_cli(truncated_dir, out_name="late", run_date="2026-06-30")
+    assert late_code == 0
+    late = _asset_map(_read_data(late_out))
+    for asset in late.values():
+        assert asset["backtest"]["window_end"] == "2026-06-30"
+
+    assert _sample_sizes(late) == _sample_sizes(early)
