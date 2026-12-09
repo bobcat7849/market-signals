@@ -1,7 +1,8 @@
 # Requirements — Market Signals
 
-A German GitHub Pages site with leading indicators for gold, bitcoin, and the S&P 500, plus the most likely
-direction with a percentage probability for the next month and the next year. A monthly GitHub Actions pipeline
+A German GitHub Pages site with leading indicators for gold, bitcoin, and the S&P 500, plus the direction
+call and — where the Backtest's sample for that band reaches the design-time minimum — the measured
+Hit rate as its Probability for the next month and the next year. A monthly GitHub Actions pipeline
 fetches free data, computes the indicators, scores them, backtests the same signals over history, and publishes
 the static site. Domain terms are defined in `docs/glossary.md`; open questions live in `docs/open_questions.md`.
 
