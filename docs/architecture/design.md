@@ -344,6 +344,19 @@ data; nothing is hard-coded.
 observations exist — consistent with the funding rate's 90-day warm-up in the table above and
 the glossary's „3-month average" definition.
 
+**Window end (pinned 2026-12-09, live run 2 48387773824):** the window ends at the Datenstand
+(`run_date`), never at a future month-end. Run 2 displayed „… bis 2026-12-31" at Datenstand
+2026-12-09 because the replay derived its end from the price series — `window_end =
+month_end(data_end.year, data_end.month)` over `data_end = prices[-1].date` — overshooting a
+mid-month Datenstand by up to 22 days; harmless for the counts (the per-Horizon exclusion below
+already drops unreached outcomes) but a dishonest display, and a `--run-date` rerun would even
+simulate months the requested Datenstand could not know (NFR-004). Simulated month-ends
+therefore stop at the last month-end on or before the Datenstand — months beyond it are excluded
+from the window, never simulated, never shown as pending — while the outcome lookup stays
+bounded by the price data end exactly as below (no outcome price, no count; the last stale price
+is never a substitute). The replay is thereby the pure function of `(snapshot, run-date)` §2
+declares: `run_backtests` takes the run date.
+
 At every month-end `t` in the window, with an outcome available: recompute each indicator from
 observations whose `date + release_lag ≤ t` (D-11), sum the Combined score, look up the band,
 predict the direction (`s = 0` predicts nothing). Outcome: Asset price at `t+30` calendar days
@@ -373,6 +386,13 @@ Ladder per source, never per run:
 4. **Hard failure (exit 1, no deploy)** only when every Asset would have zero usable indicators
    — total blackout. Pages then keeps serving last month's deployment and the failed scheduled
    run emails the Maintainer.
+
+**Stale-note display (pinned 2026-12-09, live run 2 48387773824):** a row displays one note per
+stale series, in config series order, joined „ · “ and set off from the rationale by the same
+separator — run 2's Buffett row (both its series, `NCBEILQ027S` and `GDP`, sat in step 2)
+concatenated them bare: „…spricht für niedrigere Renditen.Quelle seit 2026-04-01 nicht
+aktualisiertQuelle seit 2026-07-01 nicht aktualisiert". The join belongs to render/templates
+(the HTML display); `data.json` keeps the notes as the ordered list.
 
 WGC's movable URL (D-17), Binance geo-blocking (D-18), Stooq's browser wall (D-21), and any
 frozen-but-answering source (D-22) are the anticipated residents of step 2.
