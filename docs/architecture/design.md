@@ -219,6 +219,11 @@ month (Backtest) — the window only ever grows, never peeks ahead (NFR-004):
 
 High valuation percentile → negative Score, per `docs/requirements.md:26-28`.
 
+**Percentile convention (pinned 2026-12-09; batch review 2026-12-08, tickets #3–#5):**
+self-inclusive, at-or-below — the latest reading counts itself, so it can rank at most at 1/n
+below itself (never 0, even at a fresh all-time low). That is how `_percentile_rank` implements
+it and how the Methodik page documents it.
+
 **Band-edge convention (pinned 2026-12-08; resolves the TC-2.02 gap named in QA's #2 test
 design).** Every band in this section is half-open `[left, right)`: a band owns its left edge
 and excludes its right edge; the topmost band is unbounded above, the bottommost below — the
@@ -277,6 +282,11 @@ currently available indicators is usable after its warm-up (under §8 step 3, ov
 remaining indicators) — and the rows above state that rule's expected outcome on current real
 data; nothing is hard-coded.
 
+**3-month-average warm-up (pinned 2026-12-09; batch review 2026-12-08, tickets #3–#5):** a
+`mean_3m` indicator (central-bank demand) reports a value only once all three usable
+observations exist — consistent with the funding rate's 90-day warm-up in the table above and
+the glossary's „3-month average" definition.
+
 At every month-end `t` in the window, with an outcome available: recompute each indicator from
 observations whose `date + release_lag ≤ t` (D-11), sum the Combined score, look up the band,
 predict the direction (`s = 0` predicts nothing). Outcome: Asset price at `t+30` calendar days
@@ -316,7 +326,10 @@ src/market_signals/
   __main__.py    # CLI: --from-snapshot DIR | live fetch; --run-date YYYY-MM-DD; exit codes (§8)
   config.py      # single source of truth: assets, indicators, §5 thresholds, halving dates,
                  #   release lags, §6 Probability tables, source URLs, German one-line rationales
-  fetch.py       # per-source fetchers → normalized (date, value) frames + source metadata
+  fetch_fred.py, fetch_prices.py, fetch_wgc.py, fetch_cape.py, fetch_binance.py
+                 # one fetch module per source family → normalized (date, value) frames + metadata
+  source_ladder.py # the shared §8 ladder per source: fetch → stale snapshot → missing
+  date_utils.py    # shared month_end helper (Shiller month-end mapping, backtest grid)
   snapshot.py    # data/raw CSV + meta.json read/write; stale-fallback resolution (§8)
   indicators.py  # pure: (frames, as-of) → per-indicator value, observation date, Score, status
   score.py       # pure: scores → Combined score, band, direction, Probabilities (§6)
@@ -328,6 +341,11 @@ data/raw/       # committed raw-data snapshot (FR-002)
 site/           # generated output, git-ignored
 docs/           # requirements, glossary, open questions, architecture/design.md (this file)
 ```
+
+**Fetch-layer record (pinned 2026-12-09; batch review 2026-12-08, tickets #3–#5):** the
+single `fetch.py` consolidation promise is superseded — the fetch layer is the five per-source
+modules above plus the shared `source_ladder.py` (§8 ladder) and `date_utils.py`; that is the
+record of what landed.
 
 Responsibilities are one-per-module (DoR „one responsibility, one owner"): config holds every
 constant a Visitor can verify on Methodik; fetch touches the network; everything after snapshot
