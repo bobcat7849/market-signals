@@ -1,0 +1,110 @@
+{
+  "description": "Raw-data snapshot written by the fetch layer (D-05).",
+  "schema": 1,
+  "series": {
+    "BINANCE_FUNDING": {
+      "note_de": "Quelle nicht verfügbar (SourceUnavailable: HTTP 451)",
+      "observation_date": null,
+      "rows": 0,
+      "source": "Binance",
+      "status": "missing",
+      "url": "https://fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT"
+    },
+    "DFII10": {
+      "file": "DFII10.csv",
+      "note_de": null,
+      "observation_date": "2026-12-07",
+      "rows": 5986,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/DFII10"
+    },
+    "DTWEXBGS": {
+      "file": "DTWEXBGS.csv",
+      "note_de": null,
+      "observation_date": "2026-12-04",
+      "rows": 5245,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/DTWEXBGS"
+    },
+    "GDP": {
+      "file": "GDP.csv",
+      "note_de": null,
+      "observation_date": "2026-07-01",
+      "rows": 319,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/GDP"
+    },
+    "M2SL": {
+      "file": "M2SL.csv",
+      "note_de": null,
+      "observation_date": "2026-10-01",
+      "rows": 814,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/M2SL"
+    },
+    "NCBEILQ027S": {
+      "file": "NCBEILQ027S.csv",
+      "note_de": null,
+      "observation_date": "2026-04-01",
+      "rows": 305,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/NCBEILQ027S"
+    },
+    "PRICE_BITCOIN": {
+      "file": "PRICE_BITCOIN.csv",
+      "note_de": null,
+      "observation_date": "2026-12-09",
+      "rows": 1,
+      "source": "CoinGecko",
+      "status": "fresh",
+      "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
+    },
+    "PRICE_GOLD": {
+      "note_de": "Quelle nicht verfügbar (SourceUnavailable: price history GC=F: no usable closes)",
+      "observation_date": null,
+      "rows": 0,
+      "source": "yfinance",
+      "status": "missing",
+      "url": "https://finance.yahoo.com/quote/GC%3DF"
+    },
+    "PRICE_SP500": {
+      "note_de": "Quelle nicht verfügbar (SourceUnavailable: price history ^GSPC: no usable closes)",
+      "observation_date": null,
+      "rows": 0,
+      "source": "yfinance",
+      "status": "missing",
+      "url": "https://finance.yahoo.com/quote/%5EGSPC"
+    },
+    "SHILLER_CAPE": {
+      "file": "SHILLER_CAPE.csv",
+      "note_de": null,
+      "observation_date": "2023-09-30",
+      "rows": 1713,
+      "source": "Yale/Shiller",
+      "status": "fresh",
+      "url": "http://www.econ.yale.edu/~shiller/data/ie_data.xls"
+    },
+    "T10Y3M": {
+      "file": "T10Y3M.csv",
+      "note_de": null,
+      "observation_date": "2026-12-08",
+      "rows": 11235,
+      "source": "FRED",
+      "status": "fresh",
+      "url": "https://fred.stlouisfed.org/series/T10Y3M"
+    },
+    "WGC_CB_DEMAND": {
+      "note_de": "Quelle nicht verfügbar (SourceUnavailable: HTTP 403)",
+      "observation_date": null,
+      "rows": 0,
+      "source": "World Gold Council",
+      "status": "missing",
+      "url": "https://www.gold.org/download/file/7741/Changes_latest_as_of_Nov2026_IFS.xlsx"
+    }
+  }
+}
