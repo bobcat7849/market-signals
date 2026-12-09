@@ -629,6 +629,71 @@ def test_tc_2_10_methodik_renders_from_config(
     assert gold["combined_score"] == 0
 
 
+# --- #13.2 / D-23: Methodik documents the measured probability --------------
+
+_PROBABILITY_ROW = re.compile(
+    r'<tr data-horizon="([^"]+)" data-score="(-?\d+)" data-probability="(\d+)">'
+)
+
+
+def test_d23_methodik_documents_measured_probability(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(snapshot_dir)
+    assert code == 0
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    section = re.search(
+        r'<section id="wahrscheinlichkeiten">.*?</section>', methodik_html, re.DOTALL
+    )
+    assert section is not None
+    text = section.group(0)
+
+    # D-23: the Probability is the measured band Hit rate from the same pass.
+    assert (
+        "Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des "
+        "Score-Bands im Backtest." in text
+    )
+    assert "aktuelle Band des Assets und den jeweiligen Horizont" in text
+    assert "aus demselben Lauf, der die Ausblick-Zahlen erzeugt" in text
+    assert "identisch mit der Trefferquote der Konfidenzzeile" in text
+    # The n >= 20 gate is the config value, not a hard-coded number.
+    assert f"n ≥ {config.MIN_BAND_SAMPLE_SIZE}" in text
+    assert 'darunter zeigt sie „–"' in text
+    # The 5-95 % bounds are stated.
+    assert f"{config.PROBABILITY_MIN}–{config.PROBABILITY_MAX} %" in text
+    assert "100 % oder 0 % nicht als Gewissheit" in text
+    # s = 0 shows „ausgewogen" without a percentage; no replay, no percentage.
+    assert 'Score von 0 zeigt „ausgewogen" ohne Prozentangabe' in text
+    assert "Ohne Backtest gibt es keine Prozentangabe." in text
+
+    # The fixed Probability tables are gone, with no stale mapping wording.
+    assert _PROBABILITY_ROW.search(methodik_html) is None
+    assert "data-probability" not in methodik_html
+    assert "100 minus" not in methodik_html
+    assert "Die folgende Tabelle bildet ihn auf die Wahrscheinlichkeit" not in methodik_html
+
+    # The intro no longer claims the Probability comes from the config.
+    assert "Alle Schwellen und Wahrscheinlichkeiten dieser Seite stammen" not in methodik_html
+    assert "Alle Schwellen dieser Seite stammen aus derselben Konfiguration" in methodik_html
+
+
+def test_d23_methodik_minimum_sample_follows_config(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    monkeypatch.setattr(config, "MIN_BAND_SAMPLE_SIZE", 37)
+    code, out = run_cli(snapshot_dir)
+    assert code == 0
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+
+    # The rendered page follows the config value: a threshold change can
+    # never drift from the prose (D-06 pattern).
+    assert "n ≥ 37" in methodik_html
+    assert "n ≥ 20" not in methodik_html
+
+
 # --- TC-2.11 ----------------------------------------------------------------
 
 

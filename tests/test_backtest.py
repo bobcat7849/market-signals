@@ -394,6 +394,40 @@ def test_tc_3_08_full_band_table_including_empty_bands(
             assert hit_rate == ""
 
 
+# --- #13.2 / D-23: the Backtest tables are the probability source ----------
+
+
+def test_d23_methodik_backtest_section_pins_the_source_and_gate(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
+    assert code == 0
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    intro = methodik_html.split('<section id="backtest">', 1)[1].split("</p>", 1)[0]
+
+    # D-23: the per-band n/Hit-rate tables are named as the probability
+    # source, and the gate is the rendered config value.
+    assert "Quelle der angezeigten Wahrscheinlichkeit" in intro
+    assert "Jedes Score-Band erscheint mit seiner Stichprobe n" in intro
+    assert f"n ≥ {config.MIN_BAND_SAMPLE_SIZE}" in intro
+
+    # The wording matches the rendered rows: every band below the gate keeps
+    # its n and shows „–" in the rate column.
+    rows = list(_BACKTEST_ROW.finditer(methodik_html))
+    assert rows
+    assert any(int(match.group(4)) < config.MIN_BAND_SAMPLE_SIZE for match in rows)
+    for match in rows:
+        sample_size = int(match.group(4))
+        row = methodik_html[match.start() : methodik_html.index("</tr>", match.end())]
+        if sample_size < config.MIN_BAND_SAMPLE_SIZE:
+            assert match.group(5) == ""
+            assert "<td>–</td>" in row
+        else:
+            assert match.group(5) != ""
+            assert "<td>–</td>" not in row
+
+
 # --- D-23 calibration gate and clamp at the exact n = 19/20 boundary -------
 
 

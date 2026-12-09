@@ -13,7 +13,7 @@
     <nav><a href="index.html">Ausblick</a></nav>
   </header>
   <main>
-    <p class="intro">Alle Schwellen und Wahrscheinlichkeiten dieser Seite stammen aus derselben Konfiguration, mit der die Ausblick-Zahlen berechnet werden.</p>
+    <p class="intro">Alle Schwellen dieser Seite stammen aus derselben Konfiguration, mit der die Ausblick-Zahlen berechnet werden. Die angezeigte Wahrscheinlichkeit stammt dagegen aus dem Backtest.</p>
 
     <section id="schwellen">
       <h2>Indikator-Schwellen</h2>
@@ -81,12 +81,13 @@
     <section id="wahrscheinlichkeiten">
       <h2>Kombinierter Score und Wahrscheinlichkeit</h2>
       <p>Der kombinierte Score ist die Summe der drei Indikator-Scores eines Assets. Ein negativer Score bedeutet „fallend", ein positiver „steigend"; ein Score von 0 zeigt „ausgewogen" ohne Prozentangabe.</p>
-      <p>Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des Score-Bands im Backtest. Sie erscheint erst ab einer Stichprobe von n ≥ {{ min_band_sample_size }}; die Trefferquote wird auf {{ probability_min }}–{{ probability_max }} % begrenzt.</p>
+      <p>Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des Score-Bands im Backtest. Sie gilt für das aktuelle Band des Assets und den jeweiligen Horizont und stammt aus demselben Lauf, der die Ausblick-Zahlen erzeugt; sie ist identisch mit der Trefferquote der Konfidenzzeile.</p>
+      <p>Die Wahrscheinlichkeit erscheint erst ab einer Stichprobe von n ≥ {{ min_band_sample_size }}; darunter zeigt sie „–", die Stichprobe bleibt sichtbar. Sie wird auf {{ probability_min }}–{{ probability_max }} % begrenzt, damit eine gemessene Quote von 100 % oder 0 % nicht als Gewissheit erscheint. Ohne Backtest gibt es keine Prozentangabe.</p>
     </section>
 
     <section id="backtest">
       <h2>Backtest</h2>
-      <p>Der Backtest spielt dieselben Regeln über jeden Monatsultimo im Fenster. Die Trefferquote ist der Anteil der Monate, in denen die vorhergesagte Richtung tatsächlich eintrat. Monate mit kombiniertem Score 0 werden ausgeschlossen, weil sie keine Richtung vorhersagen. Monate, deren Ergebnis über das Datenende hinausreicht, zählen nur für den betroffenen Horizont nicht. Jedes Score-Band erscheint, auch wenn seine Stichprobe 0 ist; kleine Stichproben werden nicht versteckt.</p>
+      <p>Der Backtest spielt dieselben Regeln über jeden Monatsultimo im Fenster. Die Trefferquote ist der Anteil der Monate, in denen die vorhergesagte Richtung tatsächlich eintrat. Monate mit kombiniertem Score 0 werden ausgeschlossen, weil sie keine Richtung vorhersagen. Monate, deren Ergebnis über das Datenende hinausreicht, zählen nur für den betroffenen Horizont nicht. Die folgenden Tabellen je Score-Band und Horizont sind die Quelle der angezeigten Wahrscheinlichkeit. Jedes Score-Band erscheint mit seiner Stichprobe n, auch wenn diese 0 ist; unter n ≥ {{ min_band_sample_size }} zeigt die Trefferquote „–", die Stichprobe bleibt sichtbar.</p>
       {% for table in backtest_tables %}
       <h3>{{ table.name }}</h3>
       {% if table.available %}
