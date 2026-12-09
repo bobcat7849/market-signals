@@ -9,9 +9,12 @@ live CLI in #6, and the Actions-log hygiene half needs a real dispatch.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +26,7 @@ from market_signals import config
 from market_signals.fetch_fred import (
     ConfigError,
     HttpResponse,
+    SourceUnavailable,
     fetch_fred_series,
     parse_fred_observations,
 )
@@ -32,8 +36,18 @@ from market_signals.fetch_prices import (
     STALE,
     FetchReport,
     PriceBar,
+    StooqRequest,
+    StooqResponse,
+    StooqTransport,
+    chart_history_url,
+    fetch_chart_history,
     fetch_price_history,
+    fetch_stooq_history,
+    parse_chart_history,
+    parse_stooq_challenge,
     refresh_snapshot,
+    solve_stooq_pow,
+    yfinance_loader,
 )
 from market_signals.indicators import MISSING as INDICATOR_MISSING
 from market_signals.indicators import _usable
@@ -42,7 +56,14 @@ from market_signals.snapshot import Observation
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FRED_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "fred" / "observations.json"
 FRED_PAYLOAD = FRED_FIXTURE.read_text(encoding="utf-8")
+SOURCES_DIR = REPO_ROOT / "tests" / "fixtures" / "sources"
+CHART_DAILY_BODY = (SOURCES_DIR / "chart_gc_daily_2024.json").read_text(encoding="utf-8")
+CHART_DOWNSAMPLED_BODY = (SOURCES_DIR / "chart_gc_downsampled.json").read_text(encoding="utf-8")
+CHART_TRUNCATED_BODY = (SOURCES_DIR / "chart_gc_truncated.json").read_text(encoding="utf-8")
+STOOQ_CHALLENGE_BODY = (SOURCES_DIR / "stooq_challenge.html").read_text(encoding="utf-8")
+STOOQ_CSV_BODY = (SOURCES_DIR / "stooq_gold.csv").read_text(encoding="utf-8")
 API_KEY = "test-fred-key-123"
+STOOQ_KEY = "test-stooq-key-987"
 RUN_DATE = date(2025, 6, 1)
 BITCOIN_PRICE_ID = config.PRICE_BY_TICKER["BTC-USD"].id
 
@@ -99,6 +120,30 @@ def _price_loader(
     return loader
 
 
+def _blocked_chart(url: str, timeout: float) -> HttpResponse:
+    """Default chart fake: the primary rung fails so the older tests keep their rung."""
+
+    raise SourceUnavailable("HTTP 429")
+
+
+def _chart_transport(
+    *,
+    body: str = CHART_DAILY_BODY,
+    status: int = 200,
+    calls: list[str] | None = None,
+) -> Transport:
+    def transport(url: str, timeout: float) -> HttpResponse:
+        if calls is not None:
+            calls.append(url)
+        return HttpResponse(status, body if status == 200 else "Too Many Requests")
+
+    return transport
+
+
+def _forbidden_stooq(request: StooqRequest, timeout: float) -> StooqResponse:
+    raise AssertionError("the Stooq rung must not run without a key")
+
+
 def _coingecko_transport(
     calls: list[str],
     *,
@@ -117,6 +162,8 @@ def _refresh(
     *,
     fred_transport: Transport,
     price_loader: PriceLoader | None = None,
+    chart_transport: Transport | None = None,
+    stooq_transport: StooqTransport | None = None,
     coingecko_transport: Transport | None = None,
     environ: Mapping[str, str] | None = None,
     run_date: date = RUN_DATE,
@@ -126,6 +173,8 @@ def _refresh(
         run_date=run_date,
         environ={"FRED_API_KEY": API_KEY} if environ is None else environ,
         fred_transport=fred_transport,
+        chart_transport=_blocked_chart if chart_transport is None else chart_transport,
+        stooq_transport=_forbidden_stooq if stooq_transport is None else stooq_transport,
         price_loader=_price_loader() if price_loader is None else price_loader,
         coingecko_transport=(
             _coingecko_transport([]) if coingecko_transport is None else coingecko_transport
@@ -560,3 +609,314 @@ def test_tc_4_12_snapshot_shape_and_meta(tmp_path: Path) -> None:
         "2025-02-28,0.5",
         "2025-03-31,0.75",
     ]
+
+
+# --- Ticket #8 (D-21 v2): chart API primary, keyed Stooq, yfinance max -------
+# Captured payloads drive the parser and the density guard behind fake
+# transports; no test touches the network (design §12).
+
+
+def test_chart_parse_sorts_dates_and_skips_null_closes() -> None:
+    observations = parse_chart_history(CHART_DAILY_BODY, "GC=F")
+    assert observations == sorted(observations, key=lambda item: item.date)
+    assert len(observations) == 252
+    assert observations[0].date == date(2024, 1, 2)
+    assert observations[-1].date == date(2024, 12, 31)
+
+    payload = json.dumps(
+        {
+            "chart": {
+                "result": [
+                    {
+                        "timestamp": [1704326400, 1704240000, 1704153600],
+                        "indicators": {"quote": [{"close": [12.25, None, 10.5]}]},
+                    }
+                ],
+                "error": None,
+            }
+        }
+    )
+    assert parse_chart_history(payload, "GC=F") == [
+        Observation(date(2024, 1, 2), 10.5),
+        Observation(date(2024, 1, 4), 12.25),
+    ]
+
+
+def test_chart_full_daily_payload_passes_density_guard() -> None:
+    observations = fetch_chart_history(
+        "GC=F",
+        period1=date(2024, 1, 1),
+        period2=date(2025, 1, 1),
+        transport=_chart_transport(),
+    )
+    assert len(observations) == 252
+
+
+@pytest.mark.parametrize(
+    "body",
+    [CHART_DOWNSAMPLED_BODY, CHART_TRUNCATED_BODY],
+    ids=["downsampled", "truncated"],
+)
+def test_chart_density_guard_fails_downsampled_or_truncated(body: str) -> None:
+    with pytest.raises(SourceUnavailable) as error:
+        fetch_chart_history(
+            "GC=F",
+            period1=date(2024, 1, 1),
+            period2=date(2025, 1, 1),
+            transport=_chart_transport(body=body),
+        )
+    assert "GC=F" in str(error.value)
+
+
+def test_chart_429_is_named_and_falls_through_to_yfinance(tmp_path: Path) -> None:
+    with pytest.raises(SourceUnavailable) as error:
+        fetch_chart_history(
+            "^GSPC",
+            period1=date(2024, 1, 1),
+            period2=date(2025, 1, 1),
+            transport=_chart_transport(status=429),
+        )
+    assert "429" in str(error.value)
+    assert "^GSPC" in str(error.value)
+
+    report = _refresh(
+        tmp_path / "raw",
+        fred_transport=_fred_transport(),
+        chart_transport=_chart_transport(status=429),
+    )
+    assert report.get(config.PRICE_BY_TICKER["^GSPC"].id).status == FRESH
+
+
+def test_stooq_keyed_round_trip_solves_challenge() -> None:
+    calls: list[StooqRequest] = []
+    challenge, difficulty = parse_stooq_challenge(STOOQ_CHALLENGE_BODY) or ("", 0)
+    assert challenge and difficulty == 1
+
+    def transport(request: StooqRequest, timeout: float) -> StooqResponse:
+        calls.append(request)
+        if request.method == "POST":
+            return StooqResponse(200, "ok", "auth=token")
+        if request.cookie is None:
+            return StooqResponse(200, STOOQ_CHALLENGE_BODY)
+        return StooqResponse(200, STOOQ_CSV_BODY)
+
+    observations = fetch_stooq_history("xauusd", STOOQ_KEY, transport=transport)
+
+    assert [(item.date.isoformat(), item.value) for item in observations] == [
+        ("2024-12-30", 2615.0),
+        ("2024-12-31", 2620.0),
+        ("2025-01-02", 2628.0),
+    ]
+    assert [request.method for request in calls] == ["GET", "POST", "GET"]
+    assert calls[0].url == calls[2].url
+    assert f"apikey={STOOQ_KEY}" in calls[0].url
+    assert calls[1].url == "https://stooq.com/__verify"
+    form = parse_qs(calls[1].body or "")
+    assert form["c"] == [challenge]
+    nonce = int(form["n"][0])
+    assert hashlib.sha256(f"{challenge}{nonce}".encode()).hexdigest().startswith("0")
+    assert calls[2].cookie == "auth=token"
+
+
+def test_solve_stooq_pow_matches_the_challenge() -> None:
+    challenge, difficulty = parse_stooq_challenge(STOOQ_CHALLENGE_BODY) or ("", 0)
+    nonce = solve_stooq_pow(challenge, difficulty)
+    digest = hashlib.sha256(f"{challenge}{nonce}".encode()).hexdigest()
+    assert digest.startswith("0" * difficulty)
+
+
+def test_stooq_missing_key_skips_rung_with_named_note(tmp_path: Path) -> None:
+    stooq_calls: list[StooqRequest] = []
+
+    def transport(request: StooqRequest, timeout: float) -> StooqResponse:
+        stooq_calls.append(request)
+        raise AssertionError("no Stooq request without a key")
+
+    report = _refresh(
+        tmp_path / "raw",
+        fred_transport=_fred_transport(),
+        chart_transport=_chart_transport(status=429),
+        stooq_transport=transport,
+        price_loader=_price_loader(failures=frozenset({"GC=F"})),
+        coingecko_transport=_coingecko_transport([], status=503, body=""),
+        environ={"FRED_API_KEY": API_KEY},
+    )
+
+    gold = report.get(config.PRICE_BY_TICKER["GC=F"].id)
+    assert gold.status == MISSING
+    assert gold.note_de is not None
+    assert config.STOOQ_API_KEY_ENV in gold.note_de
+    assert stooq_calls == []
+
+
+def test_stooq_key_is_sent_and_never_logged(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("DEBUG")
+    calls: list[StooqRequest] = []
+
+    def transport(request: StooqRequest, timeout: float) -> StooqResponse:
+        calls.append(request)
+        return StooqResponse(200, STOOQ_CSV_BODY)
+
+    raw = tmp_path / "raw"
+    _refresh(
+        raw,
+        fred_transport=_fred_transport(),
+        chart_transport=_chart_transport(status=429),
+        stooq_transport=transport,
+        environ={"FRED_API_KEY": API_KEY, "STOOQ_API_KEY": STOOQ_KEY},
+        run_date=date(2025, 1, 2),
+    )
+
+    assert len(calls) == len(config.PRICE_SERIES)
+    assert all(f"apikey={STOOQ_KEY}" in request.url for request in calls)
+    captured = capsys.readouterr()
+    assert STOOQ_KEY not in captured.out + captured.err
+    assert STOOQ_KEY not in caplog.text
+    assert STOOQ_KEY not in (raw / "meta.json").read_text(encoding="utf-8")
+    meta: Any = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
+    gold_entry = meta["series"][config.PRICE_BY_TICKER["GC=F"].id]
+    assert gold_entry["source"] == config.PRICE_SOURCE_STOOQ
+    assert "s=xauusd" in gold_entry["url"]
+    assert "apikey" not in gold_entry["url"]
+
+
+def test_price_ladder_ordering_chart_stooq_yfinance_coingecko(tmp_path: Path) -> None:
+    order: list[str] = []
+
+    def chart(url: str, timeout: float) -> HttpResponse:
+        order.append("chart")
+        raise SourceUnavailable("HTTP 429")
+
+    def stooq(request: StooqRequest, timeout: float) -> StooqResponse:
+        order.append("stooq")
+        return StooqResponse(503, "")
+
+    def loader(ticker: str, *, auto_adjust: bool) -> Sequence[PriceBar]:
+        order.append("yfinance")
+        raise RuntimeError(f"{ticker} down")
+
+    def coingecko(url: str, timeout: float) -> HttpResponse:
+        order.append("coingecko")
+        return HttpResponse(200, '{"bitcoin":{"usd":90000}}')
+
+    report = _refresh(
+        tmp_path / "raw",
+        fred_transport=_fred_transport(),
+        chart_transport=chart,
+        stooq_transport=stooq,
+        price_loader=loader,
+        coingecko_transport=coingecko,
+        environ={"FRED_API_KEY": API_KEY, "STOOQ_API_KEY": STOOQ_KEY},
+    )
+
+    # PRICE_SERIES order is gold, bitcoin, S&P 500; only bitcoin reaches the
+    # CoinGecko spot rung (A-5).
+    assert order == [
+        "chart",
+        "stooq",
+        "yfinance",
+        "chart",
+        "stooq",
+        "yfinance",
+        "coingecko",
+        "chart",
+        "stooq",
+        "yfinance",
+    ]
+    assert report.get(config.PRICE_BY_TICKER["GC=F"].id).status == MISSING
+    assert report.get(config.PRICE_BY_TICKER["^GSPC"].id).status == MISSING
+    bitcoin = report.get(BITCOIN_PRICE_ID)
+    assert bitcoin.status == FRESH
+    rows = (tmp_path / "raw" / f"{BITCOIN_PRICE_ID}.csv").read_text(encoding="utf-8")
+    assert rows.splitlines()[-1] == f"{RUN_DATE.isoformat()},90000"
+
+
+def test_price_request_budget_all_rungs_fail(tmp_path: Path) -> None:
+    chart_calls: list[str] = []
+    stooq_calls: list[StooqRequest] = []
+    loader_calls: list[tuple[str, bool]] = []
+    coingecko_calls: list[str] = []
+
+    def chart(url: str, timeout: float) -> HttpResponse:
+        chart_calls.append(url)
+        raise SourceUnavailable("HTTP 429")
+
+    def stooq(request: StooqRequest, timeout: float) -> StooqResponse:
+        stooq_calls.append(request)
+        if request.method == "POST":
+            return StooqResponse(200, "ok", "auth=token")
+        if request.cookie is None:
+            return StooqResponse(200, STOOQ_CHALLENGE_BODY)
+        return StooqResponse(503, "")
+
+    report = _refresh(
+        tmp_path / "raw",
+        fred_transport=_fred_transport(),
+        chart_transport=chart,
+        stooq_transport=stooq,
+        price_loader=_price_loader(
+            calls=loader_calls, failures=frozenset({"GC=F", "BTC-USD", "^GSPC"})
+        ),
+        coingecko_transport=_coingecko_transport(coingecko_calls, status=503, body=""),
+        environ={"FRED_API_KEY": API_KEY, "STOOQ_API_KEY": STOOQ_KEY},
+    )
+
+    price_ids = [price.id for price in config.PRICE_SERIES]
+    assert all(report.get(price_id).status == MISSING for price_id in price_ids)
+    assert len(chart_calls) == 3
+    assert len(stooq_calls) == 9
+    assert len(loader_calls) == 3
+    assert len(coingecko_calls) == 1
+
+
+def test_yfinance_loader_requests_max_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded: dict[str, Any] = {}
+
+    class Frame:
+        def iterrows(self) -> Any:
+            return iter(())
+
+    class FakeYfinance:
+        def download(self, ticker: str, **kwargs: Any) -> Frame:
+            recorded.update(ticker=ticker, **kwargs)
+            return Frame()
+
+    monkeypatch.setitem(sys.modules, "yfinance", FakeYfinance())
+
+    assert list(yfinance_loader("GC=F", auto_adjust=False)) == []
+    assert recorded["ticker"] == "GC=F"
+    assert recorded["period"] == "max"
+    assert recorded["auto_adjust"] is False
+
+
+def test_snapshot_records_chart_rung_with_its_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    short_spans = tuple(
+        replace(price, chart_period1=date(2024, 1, 1)) for price in config.PRICE_SERIES
+    )
+    monkeypatch.setattr(config, "PRICE_SERIES", short_spans)
+    calls: list[str] = []
+    run_date = date(2025, 1, 2)
+
+    raw = tmp_path / "raw"
+    _refresh(
+        raw,
+        fred_transport=_fred_transport(),
+        chart_transport=_chart_transport(calls=calls),
+        run_date=run_date,
+    )
+
+    assert len(calls) == len(short_spans)
+    meta: Any = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
+    for price in short_spans:
+        entry = meta["series"][price.id]
+        assert entry["source"] == config.PRICE_SOURCE_CHART
+        assert entry["url"] == chart_history_url(price.ticker, date(2024, 1, 1), run_date)
+        assert entry["status"] == FRESH
+        assert entry["rows"] == 252

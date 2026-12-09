@@ -484,13 +484,33 @@ COINGECKO_SPOT_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&
 SNAPSHOT_META_FILE = "meta.json"
 FETCH_TIMEOUT_SECONDS = 30.0
 
+# --- Price ladder (design §3 row P, D-21 v2) --------------------------------
+# The direct v8 chart endpoint is the primary rung: pinned epoch spans plus a
+# browser User-Agent (the urllib default is verified-blocked with HTTP 429), and
+# a density guard so a silently downsampled or truncated payload fails the rung
+# honestly instead of poisoning the Backtest. Never ``range=max``.
+YAHOO_CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart"
+YAHOO_CHART_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+YAHOO_CHART_MIN_BARS_PER_YEAR = 200
+YAHOO_CHART_FIRST_BAR_TOLERANCE_DAYS = 45
+STOOQ_CSV_URL = "https://stooq.com/q/d/l/"
+STOOQ_API_KEY_ENV = "STOOQ_API_KEY"
+PRICE_SOURCE_CHART = "Yahoo Finance (Chart API)"
+PRICE_SOURCE_STOOQ = "Stooq"
+PRICE_SOURCE_YFINANCE = "yfinance"
+
 
 @dataclass(frozen=True)
 class PriceSource:
     """One outcome/backtest price history (design §3 row P, A-5).
 
     ``id`` is the snapshot series id the Backtest reads (``PRICE_GOLD`` etc.);
-    ``ticker`` is the Yahoo Finance symbol the fetcher requests.
+    ``ticker`` is the Yahoo Finance symbol the chart/yfinance rungs request;
+    ``chart_period1`` pins the chart API's epoch span start; ``stooq_symbol`` is
+    the fallback rung's symbol.
     """
 
     id: str
@@ -498,6 +518,8 @@ class PriceSource:
     name_de: str
     url: str
     release_lag_days: int
+    chart_period1: date
+    stooq_symbol: str
 
 
 PRICE_SERIES: tuple[PriceSource, ...] = (
@@ -507,6 +529,8 @@ PRICE_SERIES: tuple[PriceSource, ...] = (
         "Goldpreis (Futures)",
         "https://finance.yahoo.com/quote/GC%3DF",
         2,
+        date(2000, 8, 30),
+        "xauusd",
     ),
     PriceSource(
         "PRICE_BITCOIN",
@@ -514,6 +538,8 @@ PRICE_SERIES: tuple[PriceSource, ...] = (
         "Bitcoin-Preis",
         "https://finance.yahoo.com/quote/BTC-USD",
         2,
+        date(2014, 9, 17),
+        "btcusd",
     ),
     PriceSource(
         "PRICE_SP500",
@@ -521,6 +547,8 @@ PRICE_SERIES: tuple[PriceSource, ...] = (
         "S&P 500 Index",
         "https://finance.yahoo.com/quote/%5EGSPC",
         2,
+        date(1981, 1, 1),
+        "^spx",
     ),
 )
 
@@ -558,7 +586,13 @@ HORIZON_DAYS: dict[str, int] = {"1m": 30, "12m": 365}
 SCORE_BANDS: tuple[int, ...] = tuple(range(-5, 6))
 
 SERIES_SOURCES = SERIES_SOURCES + tuple(
-    SeriesSource(price.id, price.name_de, "Yahoo Finance", price.url, price.release_lag_days)
+    SeriesSource(
+        price.id,
+        price.name_de,
+        PRICE_SOURCE_CHART,
+        price.url,
+        price.release_lag_days,
+    )
     for price in PRICE_SERIES
 )
 SERIES_BY_ID = {source.id: source for source in SERIES_SOURCES}

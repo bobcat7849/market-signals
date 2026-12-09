@@ -41,6 +41,7 @@ jobs:
       - name: Run pipeline
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          STOOQ_API_KEY: ${{ secrets.STOOQ_API_KEY }}
           RUN_DATE: ${{ inputs.run_date }}
         run: |
           if [ -n "${RUN_DATE}" ]; then
