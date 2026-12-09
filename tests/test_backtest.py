@@ -187,8 +187,8 @@ def test_lookahead_canary_shifted_series_diverges(
         for observation in backtest_snapshot["DFII10"]
     ]
 
-    original_results = run_backtests(backtest_snapshot)
-    shifted_results = run_backtests(shifted)
+    original_results = run_backtests(backtest_snapshot, date(2026, 5, 31))
+    shifted_results = run_backtests(shifted, date(2026, 5, 31))
     assert _band_signature(original_results) != _band_signature(shifted_results)
 
 
@@ -320,7 +320,7 @@ def test_tc_3_07_outcome_price_on_gap_days(
         for observation in backtest_snapshot["PRICE_GOLD"]
         if observation.date > date(2023, 1, 31)
     ]
-    result = run_backtest(config.ASSET_BY_ID["gold"], gapped)
+    result = run_backtest(config.ASSET_BY_ID["gold"], gapped, date(2026, 5, 31))
     one_month = result.horizon("1m")
     assert one_month is not None
     band = one_month.for_band(2)
@@ -364,3 +364,61 @@ def test_tc_3_08_full_band_table_including_empty_bands(
     assert len(sp500_band_zero) == 2
     assert all(row[3] == 0 and row[4] == "" for row in sp500_band_zero)
     assert "Stichprobe n" in methodik_html
+
+
+# --- #12 window end / rerun integrity (design §7, NFR-004) ------------------
+
+
+def test_mid_month_datenstand_ends_window_at_run_date(
+    backtest_snapshot: dict[str, list[Observation]],
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    """The displayed window ends at the Datenstand, not at its month-end.
+
+    The fixture's prices end 2026-05-29, so the old ``month_end(data_end)``
+    rendering showed „bis 2026-05-31" — a future month-end. The run date
+    2026-05-15 must also keep the simulated grid at the last month-end on or
+    before it, 2026-04-30.
+    """
+
+    code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-15")
+    assert code == 0
+    assets = _asset_map(_read_data(out))
+    for asset in assets.values():
+        assert asset["backtest"]["window_end"] == "2026-05-15"
+
+    mid_month = run_backtests(backtest_snapshot, date(2026, 5, 15))
+    last_month_end = run_backtests(backtest_snapshot, date(2026, 4, 30))
+    assert _band_signature(mid_month) == _band_signature(last_month_end)
+
+
+def test_rerun_past_datenstand_never_simulates_later_months(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    """NFR-004: a rerun counts only months the requested Datenstand could know.
+
+    The snapshot is extended past 2026-04-30 with May/June 2026 prices. A run
+    dated 2026-04-30 must keep its grid at that Datenstand — the newer prices
+    exist (the late run uses them) but the early run's counts stay the past
+    counts. Under the old grid (derived from the price data end) both runs
+    would simulate the same months.
+    """
+
+    for series_id in ("PRICE_GOLD", "PRICE_BITCOIN", "PRICE_SP500"):
+        with (backtest_snapshot_dir / f"{series_id}.csv").open("a", encoding="utf-8") as handle:
+            handle.write("2026-05-30,1000.0\n2026-06-30,1000.0\n")
+
+    early_code, early_out = run_cli(backtest_snapshot_dir, out_name="early", run_date="2026-04-30")
+    late_code, late_out = run_cli(backtest_snapshot_dir, out_name="late", run_date="2026-06-30")
+    assert early_code == 0
+    assert late_code == 0
+    early = _asset_map(_read_data(early_out))
+    late = _asset_map(_read_data(late_out))
+    assert early["gold"]["backtest"]["window_end"] == "2026-04-30"
+    assert late["gold"]["backtest"]["window_end"] == "2026-06-30"
+
+    early_counts = sum(row["sample_size"] for row in _bands(early["gold"], "1m").values())
+    late_counts = sum(row["sample_size"] for row in _bands(late["gold"], "1m").values())
+    assert late_counts > early_counts

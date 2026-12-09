@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
+from market_signals import config
 from market_signals.__main__ import main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -235,3 +236,40 @@ def test_stale_note_renders_and_missing_row_stays_unavailable(
         "yield_curve"
     ]
     assert yield_curve["status"] == "missing"
+
+
+def test_two_stale_notes_join_in_series_order(
+    tmp_path: Path,
+    run_cli: Callable[..., tuple[int, Path]],
+) -> None:
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures" / "core", snapshot)
+
+    ncbeilq_note = "Quelle seit 2026-04-01 nicht aktualisiert"
+    gdp_note = "Quelle seit 2026-07-01 nicht aktualisiert"
+    meta_path = snapshot / "meta.json"
+    meta: Any = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["series"]["NCBEILQ027S"].update({"status": "stale", "note_de": ncbeilq_note})
+    meta["series"]["GDP"].update({"status": "stale", "note_de": gdp_note})
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    code, out = run_cli(snapshot)
+    assert code == 0
+
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    row = re.search(r"<tr[^>]*>.*?Buffett-Indikator.*?</tr>", index_html, re.DOTALL)
+    assert row is not None
+    visible = re.sub(r"<[^>]+>", "", row.group(0))
+    rationale = config.INDICATORS["buffett_indicator"].rationale_de
+    # Both notes follow the rationale in config series order, every one set off
+    # by „ · "; nothing is glued to the rationale or to its neighbour (§8 pin).
+    assert f"{rationale} · {ncbeilq_note} · {gdp_note}" in visible
+    assert f"{rationale}Quelle" not in visible
+    assert f"{ncbeilq_note}{gdp_note}" not in visible
+
+    data: Any = json.loads((out / "data.json").read_text(encoding="utf-8"))
+    assets = {asset["id"]: asset for asset in data["assets"]}
+    buffett = {indicator["id"]: indicator for indicator in assets["sp500"]["indicators"]}[
+        "buffett_indicator"
+    ]
+    assert buffett["notes"] == [ncbeilq_note, gdp_note]

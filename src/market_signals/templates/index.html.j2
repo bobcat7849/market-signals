@@ -62,8 +62,7 @@
             <td>{{ indicator.score_display }}</td>
             <td>{{ indicator.source_name }}</td>
             <td>
-              {% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}
-              {% for note in indicator.notes %}<span class="stale-note">{{ note }}</span>{% endfor %}
+              {% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}{% for note in indicator.notes %} · <span class="stale-note">{{ note }}</span>{% endfor %}
             </td>
           </tr>
           {% endfor %}

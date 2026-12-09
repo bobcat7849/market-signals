@@ -93,6 +93,16 @@ def month_ends(first: date, last: date) -> tuple[date, ...]:
     return tuple(months)
 
 
+def _month_ends_until(first: date, last: date) -> tuple[date, ...]:
+    """Every month-end from ``first`` through the last one on or before ``last``.
+
+    A mid-month ``last`` (a Datenstand) never pulls in its month's month-end:
+    the replay must not simulate months the run date could not know (§7).
+    """
+
+    return tuple(day for day in month_ends(first, last) if day <= last)
+
+
 # §7's outcome lookup is the shared last-on-or-before rule (one owner: snapshot);
 # the §7 name stays here because the Backtest tests cite that wording.
 price_on_or_before = last_on_or_before
@@ -156,9 +166,9 @@ def _warm_up_satisfied(
 def window_start(
     asset: config.AssetSpec,
     snapshot: dict[str, list[Observation]],
-    data_end: date,
+    run_date: date,
 ) -> date | None:
-    """First month-end where every currently available indicator is usable.
+    """First month-end on or before ``run_date`` where every available indicator is usable.
 
     The window is computed from the snapshot at run time (design §7), never
     hard-coded: indicators absent from the snapshot are dropped (FR-008 step 3)
@@ -173,7 +183,7 @@ def window_start(
     if not specs:
         return None
     first = min(_first_date(spec, snapshot) for spec in specs)
-    for candidate in month_ends(first, data_end):
+    for candidate in _month_ends_until(first, run_date):
         if all(
             compute_indicator(spec, snapshot, candidate).status == OK
             and _warm_up_satisfied(spec, snapshot, candidate)
@@ -206,20 +216,27 @@ def _horizon_results(
 def run_backtest(
     asset: config.AssetSpec,
     snapshot: dict[str, list[Observation]],
+    run_date: date,
 ) -> AssetBacktest:
-    """Replay one Asset over its computed window; no prices means no replay."""
+    """Replay one Asset over its computed window up to ``run_date``.
+
+    The window ends at the Datenstand, never at a future month-end, and the
+    simulated grid stops at the last month-end on or before it (§7). The
+    per-Horizon outcome guard stays price-data-end bounded. No prices means no
+    replay.
+    """
 
     price_source = config.OUTCOME_PRICES.get(asset.id)
     prices = snapshot.get(price_source.id, []) if price_source else []
     if not prices:
         return AssetBacktest(asset.id, None, None, None, ())
     data_end = prices[-1].date
-    start = window_start(asset, snapshot, data_end)
+    start = window_start(asset, snapshot, run_date)
     if start is None:
         return AssetBacktest(asset.id, None, None, data_end, ())
 
     counts = _empty_counts()
-    for simulated in month_ends(start, data_end):
+    for simulated in _month_ends_until(start, run_date):
         readings = compute_readings(asset, snapshot, simulated)
         if not any(reading.status == OK for reading in readings):
             continue
@@ -246,7 +263,7 @@ def run_backtest(
     return AssetBacktest(
         asset.id,
         start,
-        month_end(data_end.year, data_end.month),
+        run_date,
         data_end,
         _horizon_results(counts),
     )
@@ -254,7 +271,8 @@ def run_backtest(
 
 def run_backtests(
     snapshot: dict[str, list[Observation]],
+    run_date: date,
 ) -> dict[str, AssetBacktest]:
-    """Replay every Asset in the published order."""
+    """Replay every Asset in the published order, ending at ``run_date``."""
 
-    return {asset.id: run_backtest(asset, snapshot) for asset in config.ASSETS}
+    return {asset.id: run_backtest(asset, snapshot, run_date) for asset in config.ASSETS}

@@ -92,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     snapshot = load_snapshot(snapshot_dir)
     notes = load_series_notes(snapshot_dir)
-    backtests = run_backtests(snapshot)
+    backtests = run_backtests(snapshot, run_date)
     outlooks = tuple(
         asset_outlook(asset, compute_readings(asset, snapshot, run_date)) for asset in config.ASSETS
     )
