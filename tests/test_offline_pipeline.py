@@ -13,7 +13,7 @@ import re
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ import pytest
 
 from market_signals import __main__ as cli
 from market_signals import config
+from market_signals.backtest import month_ends
 from market_signals.indicators import (
     MISSING,
     OK,
@@ -70,6 +71,45 @@ def _add_months(start: date, months: int) -> date:
     year = start.year + month_index // 12
     month = month_index % 12 + 1
     return date(year, month, start.day)
+
+
+def _months_later(day: date, months: int) -> date:
+    index = day.year * 12 + day.month - 1 + months
+    year, month0 = divmod(index, 12)
+    next_month = date(year + (month0 + 1) // 12, (month0 + 1) % 12 + 1, 1)
+    return next_month - timedelta(days=1)
+
+
+def _write_series(path: Path, values: list[tuple[date, float]]) -> None:
+    rows = ["date,value", *(f"{day.isoformat()},{value:.6f}" for day, value in values)]
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _write_fallend_snapshot(snapshot_dir: Path, months: int = 20) -> date:
+    """Gold-only snapshot with a constant fallend Score and a falling price.
+
+    ``DFII10`` 2.25 scores -1, the dollar 115 and WGC demand 20 score 0, so
+    every simulated month is band -1; falling prices make all outcomes hits.
+    """
+
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    run_date = _months_later(date(2023, 5, 31), months - 1)
+    monthly = month_ends(date(2023, 1, 31), run_date)
+    _write_series(snapshot_dir / "DFII10.csv", [(day, 2.25) for day in monthly])
+    _write_series(snapshot_dir / "DTWEXBGS.csv", [(day, 115.0) for day in monthly])
+    _write_series(
+        snapshot_dir / "WGC_CB_DEMAND.csv",
+        [(date(day.year, day.month, 1), 20.0) for day in monthly],
+    )
+    prices = []
+    day = date(2023, 1, 1)
+    step = 0
+    while day <= run_date + timedelta(days=31):
+        prices.append((day, 10000.0 - step))
+        day += timedelta(days=1)
+        step += 1
+    _write_series(snapshot_dir / "PRICE_GOLD.csv", prices)
+    return run_date
 
 
 def _read_data(out_dir: Path) -> dict[str, Any]:
@@ -409,6 +449,29 @@ def test_tc_2_07_probability_is_the_same_pass_band_hit_rate(
     assert not hasattr(config, "PROBABILITIES")
     assert not hasattr(config, "probability")
     assert not hasattr(config, "probability_rows")
+
+
+def test_fallend_headline_with_a_measured_number(
+    tmp_path: Path,
+    run_cli: RunCli,
+) -> None:
+    """The fallend template branch prints the measured number, not only „–"."""
+
+    snapshot_dir = tmp_path / "fallend-snapshot"
+    run_date = _write_fallend_snapshot(snapshot_dir)
+    code, out = run_cli(snapshot_dir, run_date=run_date.isoformat())
+    assert code == 0
+
+    gold = _asset_map(_read_data(out))["gold"]
+    one_month = next(horizon for horizon in gold["horizons"] if horizon["id"] == "1m")
+    assert one_month["direction"] == "fallend"
+    assert one_month["direction_key"] == "down"
+    assert one_month["sample_size"] == 20
+    assert one_month["probability"] == pytest.approx(95.0)
+
+    section = _asset_section((out / "index.html").read_text(encoding="utf-8"), "gold")
+    assert "fallend · 95,0 %" in section
+    assert "Trefferquote 95,0 % · n = 20" in section
 
 
 def test_same_band_result_feeds_both_displays(

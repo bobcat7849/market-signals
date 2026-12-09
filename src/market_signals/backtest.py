@@ -282,11 +282,11 @@ def run_backtests(
 
 
 def band_hit_rates(backtest: AssetBacktest | None) -> dict[str, dict[int, float | None]]:
-    """Map Horizon -> Score band -> the one derived Hit rate (D-23).
+    """Return each Horizon's Score bands mapped to their one derived Hit rate (D-23).
 
-    The caller passes the same ``AssetBacktest`` this returns from to the
-    renderer, so the headline Probability and the Trefferquote are the same
-    ``BandResult.hit_rate`` from one replay pass.
+    ``__main__`` passes this mapping to the outlook and the same ``AssetBacktest``
+    to the renderer, so the headline Probability and the Trefferquote both read
+    the same ``BandResult.hit_rate`` from a single replay pass.
     """
 
     if backtest is None or not backtest.available:

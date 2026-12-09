@@ -1,4 +1,4 @@
-"""Combined score -> direction and Probability (design §6).
+"""Combined score -> direction only; the Probability is passed in per D-23.
 
 Pure and deterministic: the same readings always produce the same outlook.
 """
