@@ -47,7 +47,7 @@ Series ids and years are indicative; design verifies each one. Price series for 
 | FR-001 | Monthly self-update | As a Visitor, I want the outlook recomputed and republished automatically every month so that I always see the current market picture without anyone working the repo. | High | Open |
 | FR-002 | Data acquisition | As a Maintainer, I want each indicator's input series fetched from its assigned free source and cached in a raw-data snapshot so that every published number stays reproducible. | High | Open |
 | FR-003 | Indicator scoring | As a Visitor, I want each Asset's three leading indicators displayed with value, observation date, Score, and a one-line German rationale so that I can see what drives the outlook. | High | Open |
-| FR-004 | Direction and Probability | As a Visitor, I want the most likely direction with a percentage Probability for the next month and the next year per Asset so that I get one quantified statement per Horizon. | High | Open |
+| FR-004 | Direction and Probability | As a Visitor, I want the model's direction call (steigend/fallend; „ausgewogen" at a Combined score of 0) for the next month and the next year, with the measured Hit rate of that call's Score band as its Probability, so that I get one quantified statement per Horizon whose number matches the Trefferquote shown beside it. | High | Open |
 | FR-005 | Backtest confidence | As a Visitor, I want the Backtest's window, Sample size, and Hit rate shown next to every Probability so that I can judge how much to trust the headline. | High | Open |
 | FR-006 | Site on GitHub Pages | As a Visitor, I want a static German site with one section per Asset and a Method page so that I can read the whole outlook in my language without installing anything. | High | Open |
 | FR-007 | Datenstand display | As a Visitor, I want the Datenstand shown on every page and each indicator's own observation date next to its value so that I never mistake stale numbers for fresh ones. | High | Open |
@@ -61,7 +61,7 @@ Series ids and years are indicative; design verifies each one. Price series for 
 | NFR-002 | Page weight | The rendered site's first load transfers at most 500 KB total (HTML, CSS, JS, and embedded data combined). | Performance | Medium | Open |
 | NFR-003 | Reproducibility | Two Pipeline runs over the same raw-data snapshot produce byte-identical Probability output. | Maintainability | High | Open |
 | NFR-004 | Backtest integrity | At every simulated historical month, the Backtest consumes only observations dated on or before that month; a unit test with a deliberately shifted (lookahead) series must fail. | Maintainability | High | Open |
-| NFR-005 | Traceability | Every number on the site is traceable in place: each indicator row names source and observation date, and the Method page documents thresholds, the score-to-Probability mapping, and the Backtest in German. | Usability | High | Open |
+| NFR-005 | Traceability | Every number on the site is traceable in place: each indicator row names source and observation date, and the Method page documents thresholds, how the Probability is measured, and the Backtest in German. | Usability | High | Open |
 
 ## Constraints
 
@@ -71,7 +71,7 @@ Series ids and years are indicative; design verifies each one. Price series for 
 | C-002 | Language policy (orchestrator decision) | All Visitor-facing site content is German; code, commits, and repository docs (README, requirements, use cases) are English. | Business | High | Open |
 | C-003 | Free data sources only | Every input comes from a free tier: FRED (free API key, per-minute request cap — a run needs ≈10 series requests), Yahoo Finance via yfinance (unofficial, no SLA, tolerated via FR-008 and raw-data snapshots), CoinGecko free tier (~30 requests/min, history capped at 365 days — bitcoin spot fallback only), Binance public REST (weight-limited, no key), World Gold Council XLSX and Shiller/Yale XLSX (no API; URLs may move). API keys are stored as GitHub Actions secrets only. One complete run stays under ~25 external requests in total, far below every free-tier cap. | Technical | High | Open |
 | C-004 | History depth | Free history limits differ per Asset: bitcoin prices from ~2014 (Yahoo `BTC-USD`) and Funding rate from ~2019; the gold set is complete from ~2006; the S&P 500 set from 1982. Each Asset's Backtest window is the longest window where its indicators exist and is stated on the site (FR-005). | Technical | Medium | Open |
-| C-005 | Probability method (user decision 2) | The headline Probability comes from the transparent Score model; the confidence figure comes from a Backtest of the same signals over history. No black-box model. | Technical | High | Open |
+| C-005 | Probability method (user decision 2) | The headline direction comes from the transparent Score model; the headline Probability is the Backtest's measured Hit rate for the current Score band, shown with its Sample size. No black-box model. | Technical | High | Open |
 | C-006 | Static-baked site | All external data is fetched inside the Pipeline and baked into the site at publish time; the Visitor's browser makes no data-source calls. | Operational | High | Open |
 | C-007 | Zero recurring cost | No paid hosting, data, or automation: the project runs on free tiers only. | Business | High | Open |
 
@@ -83,8 +83,9 @@ without a stage gate.
 - A-1 (FR-004): Horizons are rolling 30 and 365 days from the Datenstand, not calendar months.
 - A-2 (FR-004): Direction compares the Asset price at the Horizon end with the price at the Datenstand; a
   Combined score of 0 shows „ausgewogen" instead of a forced direction.
-- A-3 (FR-004): The displayed Probability is bounded to 5–95 % and rises monotonically with the Combined
-  score; the exact mapping is fixed and documented at design time.
+- A-3 (FR-004): The displayed Probability is the Backtest's measured Hit rate of the current Score band
+  and Horizon — the same number as the Trefferquote, from the same Pipeline run; it is bounded to 5–95 %
+  and shown only when the band's Sample size reaches the minimum pinned at design time (n ≥ 20).
 - A-4 (FR-003): v1 uses equal indicator weights and shows no charts — values, Scores, rationales, and
   probabilities only.
 - A-5 (FR-002): Outcome and Backtest price series: gold `GC=F`, bitcoin `BTC-USD`, S&P 500 `^GSPC`

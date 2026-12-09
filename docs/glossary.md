@@ -8,7 +8,7 @@
 | Leading indicator | A freely available data series that historically moves before the Asset it is watched for; the site shows nine, three per Asset. | |
 | Score | An integer from −2 to +2 expressing how strongly one indicator currently points up (positive) or down (negative), by fixed thresholds. | |
 | Combined score | The sum of one Asset's three Scores; the basis of the Probability. | |
-| Probability | The model's percentage estimate that the Asset price at the Horizon end is higher (steigend) or lower (fallend) than at the Datenstand, bounded to 5–95 %. | |
+| Probability | The measured share of past months in the same Score band whose predicted direction occurred — identical to the Hit rate beside it; bounded to 5–95 %, absent below the pinned minimum. | |
 | Horizon | The forward span a Probability covers: rolling 30 days („1 Monat") or rolling 365 days („12 Monate"), counted from the Datenstand. | |
 | Datenstand | The date of the last successful Pipeline run; the as-of date shown next to every number on the site. | |
 | Pipeline | The monthly GitHub Actions run that fetches source data, computes Scores, runs the Backtest, and publishes the site. | |
