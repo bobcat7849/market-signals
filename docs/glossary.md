@@ -25,4 +25,4 @@
 | Buffett indicator | Total US stock market capitalization (Wilshire 5000) divided by US GDP. | |
 | Yield curve spread | The 10-year minus 3-month Treasury yield difference, FRED `T10Y3M`. | |
 | CAPE | The Shiller cyclically adjusted price-earnings ratio from Yale's monthly data. | P/E ratio |
-| Method page | The German page („Methodik") that documents the scoring thresholds, the score-to-Probability mapping, and the Backtest. | |
+| Method page | The German page („Methodik") that documents the scoring thresholds, how the Probability is measured, and the Backtest. | |
