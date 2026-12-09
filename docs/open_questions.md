@@ -27,3 +27,27 @@ cost of a two-indicator Asset.
 pipeline failure tolerance per FR-008; and the shorter bitcoin Backtest window shown honestly on the site.  
 **Answered by:** bobcat7849, 2026-12-08  
 **Resolved in:** FR-003 with the indicator table in docs/requirements.md  
+
+## OQ-002: Does the real WGC „Changes in World Official Gold Reserves" workbook match the parser's reconstructed layout?
+
+**Element:** FR-002  
+**Raised by:** the implement stage (ticket #5), 2026-12-09  
+**Blocking:** No  
+**Status:** Open  
+**Assigned to:** bobcat7849  
+**Assumed:** The reconstructed „Monthly" layout — one row per country, one column per month, a month's
+world net change the sum of that column's country values, no aggregate row — is what the real workbook
+has; `parse_wgc_changes` and the synthetic excerpt `tests/fixtures/sources/wgc_changes_excerpt.xlsx`
+follow it.  
+
+FR-003's indicator table (confirmed in OQ-001) assigns the World Gold Council monthly XLSX as the
+central-bank gold demand source; C-003 warns the URL may move. The real workbook could not be verified
+during implementation of ticket #5: the pinned `WGC_CHANGES_XLSX_URL` in `config.py` served an HTML
+sign-in page (auth-gated), and an archived copy returned HTTP 429. The parser in
+`src/market_signals/fetch_wgc.py` is therefore pinned to a layout reconstructed from public production
+parsers, and the committed excerpt is synthetic to that layout. Residual risk while unverified: if the
+real workbook carries a „World"/aggregate row in addition to the per-country rows, the per-month sum
+double-counts. Readings: (a) the real layout matches the reconstruction and the parser mapping stands;
+(b) it differs and the mapping must be corrected. Once the workbook is accessible (Goldhub session or a
+public mirror), verify its layout and confirm or correct the parser mapping; the pipeline degrades
+gracefully meanwhile (D-17 stale fallback per FR-008).
