@@ -8,17 +8,18 @@ the shipped ``data/raw`` snapshot (DoR: no shipped-data assertions).
 from __future__ import annotations
 
 import hashlib
-import itertools
 import json
 import re
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from market_signals import __main__ as cli
 from market_signals import config
 from market_signals.indicators import (
     MISSING,
@@ -31,6 +32,21 @@ from market_signals.score import asset_outlook, horizon_outlook
 from market_signals.snapshot import Observation, load_snapshot
 
 RunCli = Callable[..., tuple[int, Path]]
+
+BACKTEST_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "backtest"
+
+
+def _asset_section(html: str, asset_id: str) -> str:
+    match = re.search(rf'<section class="asset" id="{asset_id}">.*?</section>', html, re.DOTALL)
+    assert match is not None, asset_id
+    return match.group(0)
+
+
+def _band_rows(asset: dict[str, Any], horizon_id: str) -> dict[int, dict[str, Any]]:
+    backtest = asset["backtest"]
+    assert backtest["available"] is True
+    horizon = next(item for item in backtest["horizons"] if item["id"] == horizon_id)
+    return {row["band"]: row for row in horizon["bands"]}
 
 
 def _indicator_map(asset: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -105,10 +121,13 @@ def test_tc_2_01_full_pipeline_anchor(snapshot_dir: Path, run_cli: RunCli) -> No
     assert sp500_indicators["cape"]["value"] == pytest.approx(28.571429, abs=1e-5)
     assert sp500_indicators["cape"]["score"] == 2
 
+    # The core fixture has no price series, so there is no replay: D-23
+    # publishes no frequency and the direction alone stands. The calibrated,
+    # non-null probability is pinned on the price-bearing fixture by TC-2.07.
     expected_horizons = {
-        "gold": {"1m": ("steigend", 60), "12m": ("steigend", 65)},
-        "bitcoin": {"1m": ("steigend", 65), "12m": ("steigend", 75)},
-        "sp500": {"1m": ("steigend", 55), "12m": ("steigend", 55)},
+        "gold": {"1m": ("steigend", None), "12m": ("steigend", None)},
+        "bitcoin": {"1m": ("steigend", None), "12m": ("steigend", None)},
+        "sp500": {"1m": ("steigend", None), "12m": ("steigend", None)},
     }
     for asset_id, horizons in expected_horizons.items():
         actual = {
@@ -338,47 +357,97 @@ def test_tc_2_06_direction_rule() -> None:
 # --- TC-2.07 ----------------------------------------------------------------
 
 
-def test_tc_2_07_probability_table_exactness() -> None:
-    expected_1m = {
-        -6: 25,
-        -5: 25,
-        -4: 30,
-        -3: 35,
-        -2: 40,
-        -1: 45,
-        0: 50,
-        1: 55,
-        2: 60,
-        3: 65,
-        4: 70,
-        5: 75,
-        6: 75,
-    }
-    expected_12m = {
-        -6: 10,
-        -5: 10,
-        -4: 15,
-        -3: 25,
-        -2: 35,
-        -1: 45,
-        0: 50,
-        1: 55,
-        2: 65,
-        3: 75,
-        4: 85,
-        5: 90,
-        6: 90,
-    }
-    for score in range(config.SCORE_MIN, config.SCORE_MAX + 1):
-        assert config.probability(score, "1m") == expected_1m[score]
-        assert config.probability(score, "12m") == expected_12m[score]
-    for horizon in config.HORIZONS:
-        values = [config.probability(score, horizon.id) for score in range(-5, 6)]
-        assert all(left < right for left, right in itertools.pairwise(values))
-        assert all(config.PROBABILITY_MIN <= value <= config.PROBABILITY_MAX for value in values)
-    falling = horizon_outlook(-2, config.HORIZON_BY_ID["12m"])
-    assert falling.direction == "fallend"
-    assert falling.probability == 65
+def test_tc_2_07_probability_is_the_same_pass_band_hit_rate(
+    tmp_path: Path,
+    run_cli: RunCli,
+) -> None:
+    """D-23: the headline Probability is the replay's own band Hit rate.
+
+    The price-bearing backtest fixture is run at 2025-06-30, where gold's
+    current band (+2) has n = 30 / 28 — above the n >= 20 gate — so at least
+    one headline carries a measured frequency. Every Asset x Horizon is
+    checked against the BandResult the same pass produced.
+    """
+
+    snapshot_dir = tmp_path / "backtest-snapshot"
+    shutil.copytree(BACKTEST_FIXTURE_DIR, snapshot_dir)
+    code, out = run_cli(snapshot_dir, run_date="2025-06-30")
+    assert code == 0
+
+    data = _read_data(out)
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    measured = 0
+    for asset_id, asset in _asset_map(data).items():
+        section = _asset_section(index_html, asset_id)
+        for horizon in asset["horizons"]:
+            assert "probability_steigend" not in horizon
+            probability = horizon["probability"]
+            hit_rate = horizon["hit_rate"]
+            sample_size = horizon["sample_size"]
+            assert probability == hit_rate
+
+            band = _band_rows(asset, horizon["id"])[horizon["band"]]
+            assert band["sample_size"] == sample_size
+            assert band["hit_rate"] == hit_rate
+
+            if horizon["direction_key"] == "flat":
+                assert probability is None
+                assert "ausgewogen" in section
+                assert "ausgewogen ·" not in section
+            elif sample_size >= config.MIN_BAND_SAMPLE_SIZE:
+                measured += 1
+                assert probability is not None
+                display = f"{probability:.1f}".replace(".", ",") + " %"
+                assert f"{horizon['direction']} · {display}" in section
+                assert f"Trefferquote {display} · n = {sample_size}" in section
+            else:
+                assert probability is None
+                assert f"{horizon['direction']} · –" in section
+                assert f"Trefferquote – · n = {sample_size}" in section
+
+    assert measured >= 2  # gold's 1m and 12m at this Datenstand
+    assert not hasattr(config, "PROBABILITIES")
+    assert not hasattr(config, "probability")
+    assert not hasattr(config, "probability_rows")
+
+
+def test_same_band_result_feeds_both_displays(
+    tmp_path: Path,
+    run_cli: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One pass: mutating the shared BandResult moves both numbers together."""
+
+    snapshot_dir = tmp_path / "backtest-snapshot"
+    shutil.copytree(BACKTEST_FIXTURE_DIR, snapshot_dir)
+    original_run_backtests = cli.run_backtests
+
+    def mutated_run_backtests(snapshot: dict[str, Any], run_date: date) -> dict[str, Any]:
+        results = original_run_backtests(snapshot, run_date)
+        gold = results["gold"]
+        horizons = []
+        for horizon in gold.horizons:
+            if horizon.horizon_id == "1m":
+                bands = tuple(
+                    replace(band, sample_size=40, hit_rate=42.0) if band.band == 2 else band
+                    for band in horizon.bands
+                )
+                horizon = replace(horizon, bands=bands)
+            horizons.append(horizon)
+        results["gold"] = replace(gold, horizons=tuple(horizons))
+        return results
+
+    monkeypatch.setattr(cli, "run_backtests", mutated_run_backtests)
+    code, out = run_cli(snapshot_dir, run_date="2025-06-30")
+    assert code == 0
+
+    gold = _asset_map(_read_data(out))["gold"]
+    one_month = next(horizon for horizon in gold["horizons"] if horizon["id"] == "1m")
+    assert one_month["probability"] == pytest.approx(42.0)
+    assert one_month["hit_rate"] == pytest.approx(42.0)
+    section = _asset_section((out / "index.html").read_text(encoding="utf-8"), "gold")
+    assert "steigend · 42,0 %" in section
+    assert "Trefferquote 42,0 % · n = 40" in section
 
 
 # --- TC-2.08 ----------------------------------------------------------------
@@ -400,11 +469,62 @@ def test_tc_2_08_missing_series_renders_unavailable(
     assert indicators["real_yield"]["score"] is None
     assert gold["available_indicators"] == 2
     assert gold["combined_score"] == 1
-    assert [horizon["probability"] for horizon in gold["horizons"]] == [55, 55]
+    assert [horizon["probability"] for horizon in gold["horizons"]] == [None, None]
 
     index_html = (out / "index.html").read_text(encoding="utf-8")
     assert "nicht verfügbar" in index_html
     assert "2 von 3 Indikatoren" in index_html
+    assert "Backtest nicht verfügbar" in index_html
+    assert "steigend · –" in _asset_section(index_html, "gold")
+
+
+def test_no_price_history_publishes_direction_without_probability(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    """D-23 supersedes FR-008 step 3's score-based Probability.
+
+    The core fixture carries no outcome price series, so there is no replay.
+    The direction still publishes; the Probability and the confidence block
+    show the no-Backtest state.
+    """
+
+    code, out = run_cli(snapshot_dir)
+    assert code == 0
+    data = _read_data(out)
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    for asset_id, asset in _asset_map(data).items():
+        assert asset["backtest"]["available"] is False
+        assert all(horizon["probability"] is None for horizon in asset["horizons"])
+        assert all(horizon["hit_rate"] is None for horizon in asset["horizons"])
+        section = _asset_section(index_html, asset_id)
+        assert "Backtest nicht verfügbar" in section
+        assert f"{asset['horizons'][0]['direction']} · –" in section
+    assert "probability_steigend" not in (out / "data.json").read_text(encoding="utf-8")
+
+
+def test_flat_combined_score_has_no_probability(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    """A-2/D-23: s = 0 shows „ausgewogen" and `probability` is null."""
+
+    assert horizon_outlook(0, config.HORIZON_BY_ID["1m"], 50.0).probability is None
+    assert horizon_outlook(0, config.HORIZON_BY_ID["12m"], 50.0).probability is None
+
+    # At this Datenstand bitcoin's halving Score is 0 and M2 is not yet usable,
+    # so the funding Score 0 makes the Combined score exactly 0.
+    code, out = run_cli(snapshot_dir, run_date="2024-04-19")
+    assert code == 0
+    bitcoin = _asset_map(_read_data(out))["bitcoin"]
+    assert bitcoin["combined_score"] == 0
+    assert [horizon["direction_key"] for horizon in bitcoin["horizons"]] == ["flat", "flat"]
+    assert [horizon["probability"] for horizon in bitcoin["horizons"]] == [None, None]
+
+    section = _asset_section((out / "index.html").read_text(encoding="utf-8"), "bitcoin")
+    assert "ausgewogen" in section
+    assert "ausgewogen ·" not in section
+    assert "ausgewogen %" not in section
 
 
 # --- TC-2.09 ----------------------------------------------------------------
@@ -450,9 +570,6 @@ _THRESHOLD_ROW = re.compile(
     r'<tr data-indicator="([^"]+)" data-score="(-?\d+)" '
     r'data-lower="([^"]*)" data-upper="([^"]*)">'
 )
-_PROBABILITY_ROW = re.compile(
-    r'<tr data-horizon="([^"]+)" data-score="(-?\d+)" data-probability="(\d+)">'
-)
 
 
 def test_tc_2_10_methodik_renders_from_config(
@@ -483,16 +600,15 @@ def test_tc_2_10_methodik_renders_from_config(
     }
     assert actual_bands == expected_bands
 
-    expected_probabilities = {
-        (horizon.id, score, probability)
-        for horizon in config.HORIZONS
-        for score, probability in config.probability_rows(horizon.id)
-    }
-    actual_probabilities = {
-        (match.group(1), int(match.group(2)), int(match.group(3)))
-        for match in _PROBABILITY_ROW.finditer(methodik_html)
-    }
-    assert actual_probabilities == expected_probabilities
+    # D-23: the pinned Probability tables are gone; Methodik names the
+    # measured-Hit-rate rule, the n >= 20 gate, and the 5-95 % clamp.
+    assert "data-probability" not in methodik_html
+    assert (
+        "Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des Score-Bands im "
+        "Backtest." in methodik_html
+    )
+    assert f"n ≥ {config.MIN_BAND_SAMPLE_SIZE}" in methodik_html
+    assert f"{config.PROBABILITY_MIN}–{config.PROBABILITY_MAX} %" in methodik_html
 
     replacement = (
         config.Band(None, 0.0, 2),

@@ -80,24 +80,8 @@
 
     <section id="wahrscheinlichkeiten">
       <h2>Kombinierter Score und Wahrscheinlichkeit</h2>
-      <p>Der kombinierte Score ist die Summe der drei Indikator-Scores eines Assets. Die folgende Tabelle bildet ihn auf die Wahrscheinlichkeit einer steigenden Richtung ab. Für eine fallende Richtung gilt 100 minus diesem Wert; ein Score von 0 zeigt „ausgewogen".</p>
-      {% for table in probability_tables %}
-      <h3>{{ table.label }}</h3>
-      <table class="probabilities">
-        <caption>Wahrscheinlichkeit steigend für {{ table.label }}</caption>
-        <thead>
-          <tr><th>Kombinierter Score</th><th>Wahrscheinlichkeit steigend (%)</th></tr>
-        </thead>
-        <tbody>
-          {% for row in table.rows %}
-          <tr data-horizon="{{ table.id }}" data-score="{{ row.score }}" data-probability="{{ row.probability }}">
-            <td>{{ row.score_display }}</td>
-            <td>{{ row.probability }} %</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% endfor %}
+      <p>Der kombinierte Score ist die Summe der drei Indikator-Scores eines Assets. Ein negativer Score bedeutet „fallend", ein positiver „steigend"; ein Score von 0 zeigt „ausgewogen" ohne Prozentangabe.</p>
+      <p>Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des Score-Bands im Backtest. Sie erscheint erst ab einer Stichprobe von n ≥ {{ min_band_sample_size }}; die Trefferquote wird auf {{ probability_min }}–{{ probability_max }} % begrenzt.</p>
     </section>
 
     <section id="backtest">

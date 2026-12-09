@@ -19,7 +19,7 @@ from datetime import date
 from pathlib import Path
 
 from . import config
-from .backtest import run_backtests
+from .backtest import band_hit_rates, run_backtests
 from .fetch_binance import refresh_binance
 from .fetch_cape import refresh_cape
 from .fetch_fred import ConfigError
@@ -94,7 +94,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     notes = load_series_notes(snapshot_dir)
     backtests = run_backtests(snapshot, run_date)
     outlooks = tuple(
-        asset_outlook(asset, compute_readings(asset, snapshot, run_date)) for asset in config.ASSETS
+        asset_outlook(
+            asset,
+            compute_readings(asset, snapshot, run_date),
+            band_hit_rates(backtests.get(asset.id)),
+        )
+        for asset in config.ASSETS
     )
     if all(outlook.available_count == 0 for outlook in outlooks):
         print("no usable indicators in every asset; refusing to publish", file=sys.stderr)

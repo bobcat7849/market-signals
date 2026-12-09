@@ -207,7 +207,10 @@ def _horizon_results(
         bands = []
         for band in config.SCORE_BANDS:
             sample_size, hits = counts[horizon.id][band]
-            hit_rate = 100.0 * hits / sample_size if sample_size else None
+            hit_rate: float | None = None
+            if sample_size >= config.MIN_BAND_SAMPLE_SIZE:
+                raw = 100.0 * hits / sample_size
+                hit_rate = max(config.PROBABILITY_MIN, min(config.PROBABILITY_MAX, raw))
             bands.append(BandResult(band, sample_size, hits, hit_rate))
         results.append(HorizonResult(horizon.id, config.HORIZON_DAYS[horizon.id], tuple(bands)))
     return tuple(results)
@@ -276,3 +279,19 @@ def run_backtests(
     """Replay every Asset in the published order, ending at ``run_date``."""
 
     return {asset.id: run_backtest(asset, snapshot, run_date) for asset in config.ASSETS}
+
+
+def band_hit_rates(backtest: AssetBacktest | None) -> dict[str, dict[int, float | None]]:
+    """Map Horizon -> Score band -> the one derived Hit rate (D-23).
+
+    The caller passes the same ``AssetBacktest`` this returns from to the
+    renderer, so the headline Probability and the Trefferquote are the same
+    ``BandResult.hit_rate`` from one replay pass.
+    """
+
+    if backtest is None or not backtest.available:
+        return {}
+    return {
+        result.horizon_id: {band.band: band.hit_rate for band in result.bands}
+        for result in backtest.horizons
+    }

@@ -61,7 +61,9 @@ def render_site(
         threshold_tables=_threshold_tables(),
         halving_bands=_halving_bands(),
         trend_rules=_trend_rules(),
-        probability_tables=_probability_tables(),
+        min_band_sample_size=config.MIN_BAND_SAMPLE_SIZE,
+        probability_min=config.PROBABILITY_MIN,
+        probability_max=config.PROBABILITY_MAX,
         backtest_tables=_backtest_tables(outlooks, backtests),
         release_lags=_release_lag_views(),
         sources=_source_views(),
@@ -136,7 +138,7 @@ def _indicator_view(
     }
 
 
-def _format_hit_rate(value: float | None) -> str:
+def _format_percentage(value: float | None) -> str:
     if value is None:
         return "–"
     return f"{value:.1f}".replace(".", ",") + " %"
@@ -167,7 +169,7 @@ def _confidence(horizon: HorizonOutlook, backtest: AssetBacktest | None) -> dict
         "available": True,
         "sample_size": band.sample_size,
         "hit_rate": band.hit_rate,
-        "hit_rate_display": _format_hit_rate(band.hit_rate),
+        "hit_rate_display": _format_percentage(band.hit_rate),
     }
 
 
@@ -187,6 +189,7 @@ def _asset_view(
             "direction": horizon.direction,
             "direction_key": horizon.direction_key,
             "probability": horizon.probability,
+            "probability_display": _format_percentage(horizon.probability),
             "combined_score": horizon.combined_score,
             "confidence": _confidence(horizon, backtest),
         }
@@ -296,8 +299,9 @@ def _data_json(
                     "label": horizon.label_de,
                     "direction": horizon.direction,
                     "direction_key": horizon.direction_key,
-                    "probability": horizon.probability,
-                    "probability_steigend": horizon.probability_steigend,
+                    "probability": (
+                        None if horizon.probability is None else round(horizon.probability, 6)
+                    ),
                     "combined_score": horizon.combined_score,
                     "band": horizon.band,
                     "sample_size": confidence["sample_size"],
@@ -393,24 +397,6 @@ def _trend_rules() -> tuple[dict[str, Any], ...]:
     return tuple(rows)
 
 
-def _probability_tables() -> tuple[dict[str, Any], ...]:
-    return tuple(
-        {
-            "id": horizon.id,
-            "label": horizon.label_de,
-            "rows": tuple(
-                {
-                    "score": score,
-                    "score_display": _format_score(score),
-                    "probability": probability,
-                }
-                for score, probability in config.probability_rows(horizon.id)
-            ),
-        }
-        for horizon in config.HORIZONS
-    )
-
-
 def _backtest_tables(
     outlooks: tuple[AssetOutlook, ...],
     backtests: dict[str, AssetBacktest],
@@ -435,7 +421,7 @@ def _backtest_tables(
                                 "hit_rate_value": (
                                     "" if band.hit_rate is None else f"{band.hit_rate:.6f}"
                                 ),
-                                "hit_rate_display": _format_hit_rate(band.hit_rate),
+                                "hit_rate_display": _format_percentage(band.hit_rate),
                             }
                             for band in result.bands
                         ),

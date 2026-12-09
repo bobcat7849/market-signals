@@ -20,12 +20,17 @@ import pytest
 
 from market_signals import config
 from market_signals.backtest import (
+    band_hit_rates,
     combined_score_at,
+    month_ends,
     price_on_or_before,
     run_backtest,
     run_backtests,
     window_start,
 )
+from market_signals.indicators import compute_readings
+from market_signals.render import render_site
+from market_signals.score import asset_outlook
 from market_signals.snapshot import Observation, load_snapshot
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "backtest"
@@ -94,17 +99,18 @@ def _band_signature(
 # Hand-computed from the fixture: gold's real yield is +1 (0.50) and steps to
 # -2 (2.60) on 2025-06-30, so the Combined score is +2 through 2025-06 and -1
 # from 2025-07 (the 2-day lag hides each month-end observation at that month).
+# D-23's gate hides the Hit rate below n = 20; the counts stay hand-computed.
 GOLD_BANDS = {
-    "1m": {-1: (9, 100.0), 2: (30, 76.666667)},
+    "1m": {-1: (9, None), 2: (30, 76.666667)},
     "12m": {2: (28, 64.285714)},
 }
 BITCOIN_BANDS = {
-    "1m": {1: (9, 100.0), 2: (6, 100.0), 3: (12, 100.0)},
-    "12m": {1: (9, 100.0), 3: (7, 100.0)},
+    "1m": {1: (9, None), 2: (6, None), 3: (12, None)},
+    "12m": {1: (9, None), 3: (7, None)},
 }
 SP500_BANDS = {
-    "1m": {-4: (17, 94.117647), -2: (1, 0.0), -1: (1, 0.0)},
-    "12m": {-4: (6, 83.333333), -2: (1, 0.0), -1: (1, 0.0)},
+    "1m": {-4: (17, None), -2: (1, None), -1: (1, None)},
+    "12m": {-4: (6, None), -2: (1, None), -1: (1, None)},
 }
 EXPECTED_BANDS = {
     "gold": GOLD_BANDS,
@@ -130,22 +136,27 @@ def test_tc_3_01_hand_computed_replay(
                 if band in expected:
                     sample_size, hit_rate = expected[band]
                     assert row["sample_size"] == sample_size, (asset_id, horizon_id, band)
-                    assert row["hit_rate"] == pytest.approx(hit_rate)
+                    if hit_rate is None:
+                        assert row["hit_rate"] is None, (asset_id, horizon_id, band)
+                    else:
+                        assert row["hit_rate"] == pytest.approx(hit_rate)
                 else:
                     assert row["sample_size"] == 0, (asset_id, horizon_id, band)
                     assert row["hit_rate"] is None
 
     # The Asset card shows the current band's n and Hit rate next to each
-    # Probability (FR-005): gold's current Combined score is -1 at 2026-05-31.
+    # Probability (FR-005, D-23): gold's current Combined score is -1 at
+    # 2026-05-31, and its n = 9 is below the gate, so no frequency shows.
     assert assets["gold"]["combined_score"] == -1
     for horizon in assets["gold"]["horizons"]:
         if horizon["id"] == "1m":
             assert horizon["sample_size"] == 9
-            assert horizon["hit_rate"] == pytest.approx(100.0)
+            assert horizon["hit_rate"] is None
+            assert horizon["probability"] is None
 
     index_html = (out / "index.html").read_text(encoding="utf-8")
     assert "Backtest-Fenster: 2023-01-31 bis 2026-05-31" in index_html
-    assert "Trefferquote 100,0 % · n = 9" in index_html
+    assert "Trefferquote – · n = 9" in index_html
 
 
 # --- TC-3.02 ----------------------------------------------------------------
@@ -373,6 +384,123 @@ def test_tc_3_08_full_band_table_including_empty_bands(
     assert len(sp500_band_zero) == 2
     assert all(row[3] == 0 and row[4] == "" for row in sp500_band_zero)
     assert "Stichprobe n" in methodik_html
+
+    # D-23's gate is visible in the one table: below n = 20 the Hit rate is
+    # blank, at or above it the derived percentage displays.
+    for _, _, _, sample_size, hit_rate in rows:
+        if sample_size >= config.MIN_BAND_SAMPLE_SIZE:
+            assert hit_rate != ""
+        else:
+            assert hit_rate == ""
+
+
+# --- D-23 calibration gate and clamp at the exact n = 19/20 boundary -------
+
+
+def _months_later(day: date, months: int) -> date:
+    index = day.year * 12 + day.month - 1 + months
+    year, month0 = divmod(index, 12)
+    next_month = date(year + (month0 + 1) // 12, (month0 + 1) % 12 + 1, 1)
+    return next_month - timedelta(days=1)
+
+
+def _calibration_snapshot(
+    months: int,
+    *,
+    rising: bool,
+) -> tuple[dict[str, list[Observation]], date]:
+    """Gold-only synthetic history whose current band fills exactly ``months`` times.
+
+    The three gold indicators are constant (+1, 0, +1 -> Combined score +2),
+    so every simulated month lands in band +2. The 70-day WGC lag and the
+    3-month average put the window start at 2023-05-31.
+    """
+
+    run_date = _months_later(date(2023, 5, 31), months - 1)
+    monthly = month_ends(date(2023, 1, 31), run_date)
+    snapshot = {
+        "DFII10": [Observation(day, 0.50) for day in monthly],
+        "DTWEXBGS": [Observation(day, 115.0) for day in monthly],
+        "WGC_CB_DEMAND": [Observation(date(day.year, day.month, 1), 50.0) for day in monthly],
+    }
+    prices = []
+    day = date(2023, 1, 1)
+    step = 0
+    while day <= run_date + timedelta(days=31):
+        value = 1000.0 + step if rising else 10000.0 - step
+        prices.append(Observation(day, value))
+        day += timedelta(days=1)
+        step += 1
+    snapshot["PRICE_GOLD"] = prices
+    return snapshot, run_date
+
+
+def _render_calibration(out_dir: Path, months: int, *, rising: bool) -> dict[str, Any]:
+    snapshot, run_date = _calibration_snapshot(months, rising=rising)
+    asset = config.ASSET_BY_ID["gold"]
+    backtest = run_backtest(asset, snapshot, run_date)
+    outlook = asset_outlook(
+        asset,
+        compute_readings(asset, snapshot, run_date),
+        band_hit_rates(backtest),
+    )
+    render_site((outlook,), {"gold": backtest}, run_date, out_dir)
+    return _read_data(out_dir)
+
+
+def _horizon(asset: dict[str, Any], horizon_id: str) -> dict[str, Any]:
+    return next(horizon for horizon in asset["horizons"] if horizon["id"] == horizon_id)
+
+
+def test_d23_gate_and_clamp_at_the_boundary(tmp_path: Path) -> None:
+    # n = 19 with 19 raw hits: the gate suppresses the frequency end to end.
+    out = tmp_path / "n19"
+    data = _render_calibration(out, 19, rising=True)
+    one_month = _horizon(_asset_map(data)["gold"], "1m")
+    assert one_month["band"] == 2
+    assert one_month["sample_size"] == 19
+    assert one_month["hit_rate"] is None
+    assert one_month["probability"] is None
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    assert "steigend · –" in index_html
+    assert "Trefferquote – · n = 19" in index_html
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    n19_row = re.search(
+        r'<tr data-asset="gold" data-horizon="1m" data-band="2" data-n="19" '
+        r'data-hit-rate="">.*?</tr>',
+        methodik_html,
+        re.DOTALL,
+    )
+    assert n19_row is not None
+    assert "<td>–</td>" in n19_row.group(0)
+
+    # n = 20 with 20 raw hits clamps to 95,0 on both displays.
+    out = tmp_path / "n20-hits"
+    data = _render_calibration(out, 20, rising=True)
+    one_month = _horizon(_asset_map(data)["gold"], "1m")
+    assert one_month["sample_size"] == 20
+    assert one_month["hit_rate"] == pytest.approx(95.0)
+    assert one_month["probability"] == pytest.approx(95.0)
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    assert "steigend · 95,0 %" in index_html
+    assert "Trefferquote 95,0 % · n = 20" in index_html
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    assert 'data-n="20" data-hit-rate="95.000000"' in methodik_html
+    assert "<td>95,0 %</td>" in methodik_html
+
+    # n = 20 with 0 raw hits clamps to 5,0 on both displays.
+    out = tmp_path / "n20-misses"
+    data = _render_calibration(out, 20, rising=False)
+    one_month = _horizon(_asset_map(data)["gold"], "1m")
+    assert one_month["sample_size"] == 20
+    assert one_month["hit_rate"] == pytest.approx(5.0)
+    assert one_month["probability"] == pytest.approx(5.0)
+    index_html = (out / "index.html").read_text(encoding="utf-8")
+    assert "steigend · 5,0 %" in index_html
+    assert "Trefferquote 5,0 % · n = 20" in index_html
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    assert 'data-n="20" data-hit-rate="5.000000"' in methodik_html
+    assert "<td>5,0 %</td>" in methodik_html
 
 
 # --- #12 window end / rerun integrity (design §7, NFR-004) ------------------

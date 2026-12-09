@@ -5,6 +5,7 @@ Pure and deterministic: the same readings always produce the same outlook.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import config
@@ -13,6 +14,8 @@ from .indicators import OK, IndicatorReading
 STEIGEND = "steigend"
 FALLEND = "fallend"
 AUSGEWOGEN = "ausgewogen"
+
+HitRates = Mapping[str, Mapping[int, float | None]]
 
 
 @dataclass(frozen=True)
@@ -23,8 +26,7 @@ class HorizonOutlook:
     label_de: str
     direction: str
     direction_key: str
-    probability: int
-    probability_steigend: int
+    probability: float | None
     combined_score: int
     band: int
 
@@ -57,22 +59,26 @@ def direction_for(score: int) -> tuple[str, str]:
     return AUSGEWOGEN, "flat"
 
 
-def horizon_outlook(score: int, horizon: config.HorizonSpec) -> HorizonOutlook:
-    """Map a Combined score through the published §6 table."""
+def horizon_outlook(
+    score: int,
+    horizon: config.HorizonSpec,
+    hit_rate: float | None,
+) -> HorizonOutlook:
+    """Build one Horizon headline from the direction rule and the measured Hit rate.
 
-    probability_steigend = config.probability(score, horizon.id)
+    The Hit rate is the one D-23 derivation (``backtest._horizon_results``),
+    passed in as a value so this module never imports ``backtest``. A Combined
+    score of 0 predicts nothing, so it has no Probability (A-2, D-23).
+    """
+
     direction, direction_key = direction_for(score)
-    if score < 0:
-        probability = 100 - probability_steigend
-    else:
-        probability = probability_steigend
+    probability = None if direction_key == "flat" else hit_rate
     return HorizonOutlook(
         id=horizon.id,
         label_de=horizon.label_de,
         direction=direction,
         direction_key=direction_key,
         probability=probability,
-        probability_steigend=probability_steigend,
         combined_score=score,
         band=config.band_score(score),
     )
@@ -81,12 +87,18 @@ def horizon_outlook(score: int, horizon: config.HorizonSpec) -> HorizonOutlook:
 def asset_outlook(
     asset: config.AssetSpec,
     readings: tuple[IndicatorReading, ...],
+    hit_rates: HitRates | None = None,
 ) -> AssetOutlook:
-    """Assemble one Asset's outlook from its readings."""
+    """Assemble one Asset's outlook from its readings and the backtest Hit rates."""
 
     score = combined_score(readings)
     available = sum(1 for reading in readings if reading.status == OK)
-    horizons = tuple(horizon_outlook(score, horizon) for horizon in config.HORIZONS)
+    band = config.band_score(score)
+    rates = hit_rates or {}
+    horizons = tuple(
+        horizon_outlook(score, horizon, rates.get(horizon.id, {}).get(band))
+        for horizon in config.HORIZONS
+    )
     return AssetOutlook(
         asset=asset,
         readings=readings,

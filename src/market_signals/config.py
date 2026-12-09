@@ -430,32 +430,13 @@ SCORE_MIN = -6
 SCORE_MAX = 6
 PROBABILITY_MIN = 5
 PROBABILITY_MAX = 95
-
-PROBABILITIES: dict[str, dict[int, int]] = {
-    "1m": {-5: 25, -4: 30, -3: 35, -2: 40, -1: 45, 0: 50, 1: 55, 2: 60, 3: 65, 4: 70, 5: 75},
-    "12m": {-5: 10, -4: 15, -3: 25, -2: 35, -1: 45, 0: 50, 1: 55, 2: 65, 3: 75, 4: 85, 5: 90},
-}
+MIN_BAND_SAMPLE_SIZE = 20
 
 
 def band_score(score: int) -> int:
     """Clamp a Combined score to its published Score band (design §6)."""
 
     return max(-5, min(5, score))
-
-
-def probability(score: int, horizon_id: str) -> int:
-    """Look up P(steigend) for a Combined score and clamp to the A-3 bounds."""
-
-    value = PROBABILITIES[horizon_id][band_score(score)]
-    return max(PROBABILITY_MIN, min(PROBABILITY_MAX, value))
-
-
-def probability_rows(horizon_id: str) -> tuple[tuple[int, int], ...]:
-    """All published Combined-score rows for one Horizon, in order."""
-
-    return tuple(
-        (score, probability(score, horizon_id)) for score in range(SCORE_MIN, SCORE_MAX + 1)
-    )
 
 
 # --- Methodik context helpers (rendered from this module, D-06) -------------

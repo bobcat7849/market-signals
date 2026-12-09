@@ -25,7 +25,7 @@
           {% if horizon.direction_key == "flat" %}
           <p class="headline flat">ausgewogen</p>
           {% else %}
-          <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability }} %</p>
+          <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability_display }}</p>
           {% endif %}
           {% if horizon.confidence.available %}
           <p class="confidence">Trefferquote {{ horizon.confidence.hit_rate_display }} · n = {{ horizon.confidence.sample_size }}</p>
