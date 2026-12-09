@@ -52,6 +52,34 @@ def load_snapshot(directory: Path) -> dict[str, list[Observation]]:
     return snapshot
 
 
+def load_series_notes(directory: Path) -> dict[str, str]:
+    """Stale notes from ``meta.json``, keyed by series id (FR-008 step 2).
+
+    Only ``stale`` entries carry a displayable note; a ``missing`` row renders
+    ``nicht verfügbar`` from the indicator status instead, so its diagnostic
+    note stays in the snapshot and off the public page.
+    """
+
+    meta_path = directory / config.SNAPSHOT_META_FILE
+    if not meta_path.is_file():
+        return {}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    entries = meta.get("series") if isinstance(meta, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    notes: dict[str, str] = {}
+    for series_id, entry in entries.items():
+        if not isinstance(entry, dict) or entry.get("status") != "stale":
+            continue
+        note = entry.get("note_de")
+        if isinstance(note, str) and note:
+            notes[series_id] = note
+    return notes
+
+
 def _series_files(directory: Path) -> dict[str, Path]:
     """Resolve each expected series id to a file, honouring ``meta.json``."""
 

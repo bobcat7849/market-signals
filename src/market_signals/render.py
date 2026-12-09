@@ -7,6 +7,7 @@ keep two runs over the same snapshot byte-identical (NFR-003, D-16).
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,15 @@ def render_site(
     backtests: dict[str, AssetBacktest],
     run_date: date,
     out_dir: Path,
+    series_notes: Mapping[str, str] | None = None,
 ) -> None:
-    """Write index.html, methodik.html, data.json, and styles.css."""
+    """Write index.html, methodik.html, data.json, and styles.css.
+
+    ``series_notes`` carries the FR-008 step-2 stale labels from ``meta.json``;
+    every indicator row whose series is stale displays its note in place.
+    """
+
+    notes = dict(series_notes or {})
 
     out_dir.mkdir(parents=True, exist_ok=True)
     environment = Environment(
@@ -41,7 +49,7 @@ def render_site(
     )
     datenstand = run_date.isoformat()
     assets_view = tuple(
-        _asset_view(outlook, backtests.get(outlook.asset.id)) for outlook in outlooks
+        _asset_view(outlook, backtests.get(outlook.asset.id), notes) for outlook in outlooks
     )
 
     index_html = environment.get_template("index.html.j2").render(
@@ -58,7 +66,7 @@ def render_site(
         release_lags=_release_lag_views(),
         sources=_source_views(),
     )
-    data = _data_json(outlooks, backtests, datenstand)
+    data = _data_json(outlooks, backtests, datenstand, notes)
 
     _write_text(out_dir / "index.html", index_html)
     _write_text(out_dir / "methodik.html", methodik_html)
@@ -102,9 +110,14 @@ def _band_label(band: config.Band) -> str:
     return f"ab {_plain_number(band.lower)} bis unter {_plain_number(band.upper)}"
 
 
+def _indicator_notes(spec: config.IndicatorSpec, notes: Mapping[str, str]) -> tuple[str, ...]:
+    return tuple(notes[series_id] for series_id in spec.series if series_id in notes)
+
+
 def _indicator_view(
     reading: IndicatorReading,
     spec: config.IndicatorSpec,
+    notes: Mapping[str, str],
 ) -> dict[str, Any]:
     return {
         "id": spec.id,
@@ -119,6 +132,7 @@ def _indicator_view(
         "is_missing": reading.status == MISSING,
         "source_name": spec.source_name,
         "rationale": spec.rationale_de,
+        "notes": _indicator_notes(spec, notes),
     }
 
 
@@ -160,9 +174,11 @@ def _confidence(horizon: HorizonOutlook, backtest: AssetBacktest | None) -> dict
 def _asset_view(
     outlook: AssetOutlook,
     backtest: AssetBacktest | None,
+    notes: Mapping[str, str],
 ) -> dict[str, Any]:
     indicators = tuple(
-        _indicator_view(reading, config.INDICATORS[reading.id]) for reading in outlook.readings
+        _indicator_view(reading, config.INDICATORS[reading.id], notes)
+        for reading in outlook.readings
     )
     horizons = tuple(
         {
@@ -194,6 +210,7 @@ def _asset_view(
 def _indicator_data(
     reading: IndicatorReading,
     spec: config.IndicatorSpec,
+    notes: Mapping[str, str],
 ) -> dict[str, Any]:
     urls = [config.SERIES_BY_ID[series_id].url for series_id in spec.series]
     return {
@@ -208,6 +225,7 @@ def _indicator_data(
         "score": reading.score,
         "status": reading.status,
         "rationale": spec.rationale_de,
+        "notes": list(_indicator_notes(spec, notes)),
         "source": {"name": spec.source_name, "urls": urls},
     }
 
@@ -264,6 +282,7 @@ def _data_json(
     outlooks: tuple[AssetOutlook, ...],
     backtests: dict[str, AssetBacktest],
     datenstand: str,
+    notes: Mapping[str, str],
 ) -> dict[str, Any]:
     assets = []
     for outlook in outlooks:
@@ -295,7 +314,7 @@ def _data_json(
                 "available_indicators": outlook.available_count,
                 "total_indicators": outlook.total_count,
                 "indicators": [
-                    _indicator_data(reading, config.INDICATORS[reading.id])
+                    _indicator_data(reading, config.INDICATORS[reading.id], notes)
                     for reading in outlook.readings
                 ],
                 "horizons": horizons,

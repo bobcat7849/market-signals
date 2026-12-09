@@ -137,6 +137,12 @@ tr.missing td {
   font-style: italic;
 }
 
+.stale-note {
+  color: var(--muted);
+  display: block;
+  font-size: 0.9rem;
+}
+
 .sources {
   padding-left: 1.2rem;
 }

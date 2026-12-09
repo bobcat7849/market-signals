@@ -61,7 +61,10 @@
             <td>{% if indicator.observation_date %}<time datetime="{{ indicator.observation_date }}">{{ indicator.observation_date }}</time>{% else %}–{% endif %}</td>
             <td>{{ indicator.score_display }}</td>
             <td>{{ indicator.source_name }}</td>
-            <td>{% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}</td>
+            <td>
+              {% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}
+              {% for note in indicator.notes %}<span class="stale-note">{{ note }}</span>{% endfor %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>
