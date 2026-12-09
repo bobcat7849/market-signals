@@ -50,8 +50,8 @@ Everything downstream of the snapshot is a pure, deterministic function of
 | 6 | Funding rate | Binance `GET /fapi/v1/fundingRate?symbol=BTCUSDT` (8-hourly; one paged call covers 90 days at limit=1000) | 8 h | 2019-09 | 2 d |
 | 7 | Buffett indicator | FRED `NCBEILQ027S` ÷ `GDP` × 100 (quarterly, end of period) | Quarterly | 1945-Q4 | 75 d (Z.1 ~10 weeks) / GDP 35 d |
 | 8 | Yield curve | FRED `T10Y3M` (daily, pp) | Daily | 1982-01 | 2 d |
-| 9 | CAPE | Yale/Shiller `ie_data.xls`, sheet „Data", header row 8, decimal `YYYY.MM` dates, legacy BIFF `.xls` (xlrd engine); URL <http://www.econ.yale.edu/~shiller/data/ie_data.xls>, mirror shillerdata.com | Monthly | 1871-01 | 25 d |
-| P | Outcome/backtest prices | yfinance `GC=F`, `BTC-USD`, `^GSPC` (explicit `auto_adjust=False`); CoinGecko `/api/v3/simple/price` bitcoin spot fallback | Daily | 2000 / 2014-09 / 1927 | 2 d |
+| 9 | CAPE | Shiller `ie_data.xls`, sheet „Data", header row 8, decimal `YYYY.MM` dates, legacy BIFF `.xls` (xlrd engine); URL <https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/0d0587e6-7cac-4f90-aca1-314aab25f4ae/ie_data.xls> (D-22 — the former Yale URL is frozen at 2023-10-17), landing page <https://shillerdata.com/> | Monthly | 1871-01 | 25 d |
+| P | Outcome/backtest prices | Stooq CSV `xauusd`, `^spx`, `btcusd` (D-21; PoW handshake when challenged) → yfinance `GC=F`, `BTC-USD`, `^GSPC` (`auto_adjust=False`, `period="max"`) → CoinGecko `/api/v3/simple/price` bitcoin spot (A-5, last rung) | Daily | usable-from per symbol recorded on the first Stooq run (D-21; must cover the §7 windows 2006-01 / 2020-01 / 1982-01) | 2 d |
 
 **Design-time correction (the case `docs/requirements.md:26` anticipated):** FRED removed its
 entire Wilshire index family on 2024-06-03 (St. Louis Fed announcement, April 2024), so
@@ -65,8 +65,10 @@ scored by **historical percentile**, not absolute bands (§5) — which also mat
 requirements' own framing („Extreme market capitalization versus GDP"). No requirements edit:
 the spec's „(verify the current series id at design time)" delegated exactly this choice.
 
-One complete run makes ≈13 external requests (6 FRED + 1 Binance + 1 WGC + 1 Yale + 3 yfinance
-+ 0–1 CoinGecko) — far under every cap in C-003.
+One complete run makes ≈13 external requests (6 FRED + 1 Binance + 1 WGC + 1 Shiller + 3
+Stooq + 0–1 CoinGecko); a fully degraded price run adds 3 yfinance attempts and up to 3
+Stooq challenge rounds (challenge GET + verify POST each), for a worst case of ≈22 — still
+under the C-003 ~25 cap.
 
 ## 4. Decisions
 
@@ -178,6 +180,47 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   first-of-month mapping would make the current month's value usable before publication and
   break the no-lookahead guarantee (NFR-004). Trade-off: the observation date sits a few days
   after the monthly average it represents — immaterial at monthly granularity.
+- **D-21 Price-history ladder: Stooq CSV first, yfinance second, CoinGecko bitcoin spot
+  last (pinned 2026-12-09; first live run 64fe93d; serves FR-002, FR-005, FR-008, C-003).**
+  The first dispatched run proved the yfinance boundary dead on Actions runners: all three
+  tickers returned no usable closes (`data/raw/meta.json`, run 2026-12-09), so every
+  Backtest published empty and FR-005 went dark in CI. Stooq's daily CSV endpoint
+  (`https://stooq.com/q/d/l/?s=<symbol>&i=d`, columns `Date,Open,High,Low,Close,Volume`)
+  becomes the primary rung for `xauusd`, `^spx`, `btcusd`; yfinance stays the second rung
+  (it still answers from residential IPs) and now pins `period="max"` — its default span
+  is one month, a second latent bug in the same diagnosis, since the §7 windows need
+  prices from 2006-01 / 1982-01 / 2020-01 onward; CoinGecko stays the bitcoin-only spot
+  rung exactly per A-5. Verified 2026-12-09: Stooq serves non-browser clients a
+  deterministic SHA-256 proof-of-work browser wall (challenge page → POST `/__verify` →
+  session cookie) on both `stooq.com` and `stooq.pl` — solvable in stdlib Python, so the
+  fetcher tries the plain GET first and solves the challenge only when served it.
+  Trade-offs, accepted: gold becomes XAU/USD spot, not `GC=F` futures — a cleaner outcome
+  measure without roll contango, named as such in the Methodik source table; the handshake
+  is bespoke and Stooq may strengthen the wall — then the source degrades through the D-13
+  ladder to the committed snapshot instead of crashing the run; Stooq's runner
+  reachability and the per-symbol usable-from dates stay unverified until the next
+  dispatched run records them (§3 row P, §12). A-5's „Yahoo Finance" wording needs a
+  stage-1 requirements amendment after that run confirms the ladder — outside this design.
+- **D-22 CAPE freshness: the maintained shillerdata.com URL, and a too-old fetch counts as
+  „stale", never „fresh" (pinned 2026-12-09; serves FR-002, FR-007, FR-008, NFR-005).**
+  Two defects, one live run. (1) The pinned Yale URL serves a workbook frozen at
+  2023-10-17 (`Last-Modified` header, verified 2026-12-09), so the site displayed a
+  2023-09-30 CAPE as a current percentile. The maintained file lives on Shiller's own
+  site (verified current, no anti-bot): the config constant becomes that file URL with the
+  landing page documented beside it (the D-17 pattern). The parser is innocent — it reads
+  the sheet to its last row, and the 1713 committed rows are exactly 1881-01 → 2023-09.
+  (2) Structural: the ladder blessed any answered fetch as „fresh" and the D-11 lag gate
+  only bounds observations from below, so nothing compared an observation's age against a
+  staleness bound. Fix at the ladder seam: a successful fetch whose newest observation is
+  older than `release_lag_days + staleness_grace_days` (grace per cadence: daily 10,
+  monthly 70, quarterly 100 — sized so every §3 source's legitimate arrears passes;
+  NCBEILQ027S's newest *usable* observation can legitimately be ~166 days old) is written
+  but recorded „stale" with the pinned „Quelle seit <date> nicht aktualisiert" note — §8
+  step 2, not step 1. Scoring continues on stale data with the observation date displayed
+  (FR-007), and the Backtest keeps running on the stale series (D-13). Trade-off,
+  accepted: a genuinely delayed-but-live source carries the stale note a few extra weeks —
+  the honest direction of error; the run-level blackout exit and the stale→missing
+  semantics are unchanged.
 
 ## 5. Scoring model (values fixed by this design; Methodik renders these tables from config)
 
@@ -303,7 +346,9 @@ does today (C-005: „the same signals").
 
 Ladder per source, never per run:
 
-1. **Fetch ok** → fresh values; snapshot CSV rewritten.
+1. **Fetch ok** → fresh values; snapshot CSV rewritten. A fetch whose newest observation is
+   older than the series' max-age bound (D-22) is not „ok": its data is written, but the
+   series lands as step 2.
 2. **Fetch fails** → reuse the last committed snapshot series for that source; every affected
    row displays its (older) observation date and a „Quelle seit <date> nicht aktualisiert"
    note; Backtest runs on the stale series.
@@ -315,8 +360,8 @@ Ladder per source, never per run:
    — total blackout. Pages then keeps serving last month's deployment and the failed scheduled
    run emails the Maintainer.
 
-WGC's movable URL (D-17) and Binance geo-blocking (D-18) are the two anticipated residents of
-step 2.
+WGC's movable URL (D-17), Binance geo-blocking (D-18), Stooq's browser wall (D-21), and any
+frozen-but-answering source (D-22) are the anticipated residents of step 2.
 
 ## 9. Repo layout and module decomposition
 
@@ -346,6 +391,12 @@ docs/           # requirements, glossary, open questions, architecture/design.md
 single `fetch.py` consolidation promise is superseded — the fetch layer is the five per-source
 modules above plus the shared `source_ladder.py` (§8 ladder) and `date_utils.py`; that is the
 record of what landed.
+
+**Live-run record (pinned 2026-12-09, first dispatched run 64fe93d):** the price family stays
+one module — `fetch_prices.py` owns the Stooq CSV boundary, its proof-of-work handshake, the
+yfinance fallback, and the CoinGecko spot rung (D-21); the staleness gate is one rule in the
+shared `source_ladder.py`, fed the run date by every refresh caller (D-22). No new module is
+created.
 
 Responsibilities are one-per-module (DoR „one responsibility, one owner"): config holds every
 constant a Visitor can verify on Methodik; fetch touches the network; everything after snapshot
@@ -401,6 +452,15 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
   broken, the two runs converge and the test fails, as NFR-004 demands.
 - **FR-008 ladder:** fake transport raises → stale committed snapshot used, exit 0; no snapshot
   → „nicht verfügbar" row, remaining indicators score; total blackout → exit 1.
+- **D-21/D-22 live-run families:** a captured challenge-page fixture (small difficulty)
+  drives the PoW handshake against a fake transport; captured-format CSV fixtures drive the
+  Stooq parser; ordering tests pin Stooq → yfinance → CoinGecko (gold and S&P 500 never
+  reach CoinGecko) and the request budget; the yfinance boundary asserts its pinned
+  full-history span. The staleness gate gets a frozen-source fixture (far past its bound →
+  „stale" with the pinned note, data still written), a legitimate-arrears fixture
+  (NCBEILQ027S-style quarterly ~150 days old → stays „fresh"), and a boundary-day pin. No
+  CI test touches the network (unchanged); the next dispatched run verifies Stooq's runner
+  reachability and records the per-symbol usable-from dates.
 - **NFR-003 determinism:** two offline runs over the same fixture and run-date → byte-identical
   `site/` tree.
 - **NFR-002 weight:** sum of generated first-load files ≤ 500 KB.
