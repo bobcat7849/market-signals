@@ -633,6 +633,7 @@ def refresh_snapshot(
                 snapshot_dir,
                 series_id=series_id,
                 url=source.url,
+                as_of=run_date,
                 fetcher=lambda series_id=series_id: FetchedSeries(
                     fetch_fred_series(
                         series_id,
@@ -651,6 +652,7 @@ def refresh_snapshot(
                 snapshot_dir,
                 series_id=price.id,
                 url=price.url,
+                as_of=run_date,
                 source=config.PRICE_SOURCE_CHART,
                 fetcher=lambda price=price, previous=previous: _fetch_price(
                     price,

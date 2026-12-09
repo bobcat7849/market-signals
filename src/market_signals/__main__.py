@@ -73,8 +73,8 @@ def _refresh_all(snapshot_dir: Path, run_date: date) -> None:
     """Refresh every source through the shared per-source FR-008 ladder."""
 
     refresh_snapshot(snapshot_dir, run_date=run_date)
-    refresh_wgc(snapshot_dir)
-    refresh_cape(snapshot_dir)
+    refresh_wgc(snapshot_dir, run_date=run_date)
+    refresh_cape(snapshot_dir, run_date=run_date)
     refresh_binance(snapshot_dir, run_date=run_date)
 
 

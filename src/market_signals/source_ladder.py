@@ -105,6 +105,7 @@ def run_source_ladder(
     series_id: str,
     url: str,
     fetcher: LadderFetcher,
+    as_of: date,
     source: str | None = None,
 ) -> SeriesReport:
     """Apply FR-008 to one source: fresh, stale, or missing.
@@ -112,7 +113,9 @@ def run_source_ladder(
     Any exception from the fetcher is caught here, so an unexpected openpyxl,
     xlrd, or transport error cannot abort the run: the committed series is
     preserved with a note that states the failure, or the row is missing when no
-    snapshot exists (design §8 steps 2-3).
+    snapshot exists (design §8 steps 2-3). A successful fetch whose newest
+    observation is older than its max-age bound is written but recorded ``stale``
+    (D-22), the same step as a failed fetch.
     """
 
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -135,6 +138,12 @@ def run_source_ladder(
     if observations:
         assert fetched is not None
         write_series_csv(snapshot_dir / file_name, observations)
+        newest = max(observation.date for observation in observations)
+        status = FRESH
+        note: str | None = None
+        if (as_of - newest).days > config.max_age_days(series):
+            status = STALE
+            note = stale_note(newest)
         _write_entry(
             snapshot_dir,
             series_id,
@@ -143,11 +152,11 @@ def run_source_ladder(
                 url=fetched.url or url,
                 file_name=file_name,
                 observations=observations,
-                status=FRESH,
-                note_de=None,
+                status=status,
+                note_de=note,
             ),
         )
-        return SeriesReport(series_id, FRESH, observations[-1].date)
+        return SeriesReport(series_id, status, newest, note)
 
     if committed:
         note = stale_note(committed[-1].date)

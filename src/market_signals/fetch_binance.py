@@ -118,6 +118,7 @@ def refresh_binance(
         snapshot_dir,
         series_id="BINANCE_FUNDING",
         url=config.SERIES_BY_ID["BINANCE_FUNDING"].url,
+        as_of=run_date,
         fetcher=lambda: FetchedSeries(
             fetch_binance_funding(
                 run_date,

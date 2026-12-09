@@ -206,6 +206,7 @@ def fetch_wgc_changes(
 def refresh_wgc(
     snapshot_dir: Path,
     *,
+    run_date: date,
     transport: BinaryTransport = http_get_bytes,
     timeout: float = config.FETCH_TIMEOUT_SECONDS,
 ) -> SeriesReport:
@@ -215,6 +216,7 @@ def refresh_wgc(
         snapshot_dir,
         series_id="WGC_CB_DEMAND",
         url=config.WGC_CHANGES_XLSX_URL,
+        as_of=run_date,
         fetcher=lambda: FetchedSeries(fetch_wgc_changes(transport=transport, timeout=timeout)),
     )
 

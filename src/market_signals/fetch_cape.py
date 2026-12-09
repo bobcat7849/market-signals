@@ -137,6 +137,7 @@ def fetch_shiller_cape(
 def refresh_cape(
     snapshot_dir: Path,
     *,
+    run_date: date,
     transport: BinaryTransport = http_get_bytes,
     timeout: float = config.FETCH_TIMEOUT_SECONDS,
 ) -> SeriesReport:
@@ -146,6 +147,7 @@ def refresh_cape(
         snapshot_dir,
         series_id="SHILLER_CAPE",
         url=config.SHILLER_CAPE_URL,
+        as_of=run_date,
         fetcher=lambda: FetchedSeries(fetch_shiller_cape(transport=transport, timeout=timeout)),
     )
 

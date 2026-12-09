@@ -577,7 +577,9 @@ def test_tc_4_11_gold_and_sp500_outage_never_uses_coingecko(
 
 def test_tc_4_12_snapshot_shape_and_meta(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
-    _refresh(raw, fred_transport=_fred_transport())
+    # The FRED payload ends 2025-03-31, so a 2025-04-01 Datenstand is the
+    # fresh-fetch case under the D-22 max-age gate (daily bound is 12 days).
+    _refresh(raw, fred_transport=_fred_transport(), run_date=date(2025, 4, 1))
 
     expected_files = sorted(
         [f"{series_id}.csv" for series_id in config.FRED_SERIES_IDS]

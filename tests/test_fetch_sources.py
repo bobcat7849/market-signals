@@ -122,13 +122,18 @@ def _refresh_fragile(
     snapshot_dir: Path,
     *,
     failure: str | None = None,
-    run_date: date = RUN_DATE,
 ) -> dict[str, SeriesReport]:
-    """Refresh the three ticket-#5 sources, failing at most one on purpose."""
+    """Refresh the three ticket-#5 sources, failing at most one on purpose.
+
+    Each synthetic fixture sits at its own pinned date, so each refresh gets the
+    as-of date its data is current for (D-22); the CLI below still renders at
+    ``RUN_DATE`` because freshness never blocks scoring.
+    """
 
     reports = {
         "WGC_CB_DEMAND": refresh_wgc(
             snapshot_dir,
+            run_date=date(2026, 6, 30),
             transport=_binary_transport(
                 body=WGC_BODY,
                 failure=TimeoutError("wgc down") if failure == "WGC_CB_DEMAND" else None,
@@ -136,6 +141,7 @@ def _refresh_fragile(
         ),
         "SHILLER_CAPE": refresh_cape(
             snapshot_dir,
+            run_date=date(2023, 2, 1),
             transport=_binary_transport(
                 body=CAPE_BODY,
                 failure=TimeoutError("cape down") if failure == "SHILLER_CAPE" else None,
@@ -143,7 +149,7 @@ def _refresh_fragile(
         ),
         "BINANCE_FUNDING": refresh_binance(
             snapshot_dir,
-            run_date=run_date,
+            run_date=BINANCE_RUN_DATE,
             transport=_text_transport(
                 body=BINANCE_BODY,
                 failure=(TimeoutError("binance down") if failure == "BINANCE_FUNDING" else None),

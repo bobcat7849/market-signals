@@ -32,6 +32,7 @@ class SeriesSource:
     source: str
     url: str
     release_lag_days: int
+    cadence: str = "daily"
 
 
 SERIES_SOURCES: tuple[SeriesSource, ...] = (
@@ -55,6 +56,7 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
         "World Gold Council",
         "https://www.gold.org/goldhub/data/gold-reserves-by-country",
         70,
+        cadence="monthly",
     ),
     SeriesSource(
         "M2SL",
@@ -62,6 +64,7 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
         "FRED",
         "https://fred.stlouisfed.org/series/M2SL",
         30,
+        cadence="monthly",
     ),
     SeriesSource(
         "BINANCE_FUNDING",
@@ -76,6 +79,7 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
         "FRED",
         "https://fred.stlouisfed.org/series/NCBEILQ027S",
         75,
+        cadence="quarterly",
     ),
     SeriesSource(
         "GDP",
@@ -83,6 +87,7 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
         "FRED",
         "https://fred.stlouisfed.org/series/GDP",
         35,
+        cadence="quarterly",
     ),
     SeriesSource(
         "T10Y3M",
@@ -97,11 +102,27 @@ SERIES_SOURCES: tuple[SeriesSource, ...] = (
         "Shiller",
         SHILLER_CAPE_URL,
         25,
+        cadence="monthly",
     ),
 )
 
 SERIES_BY_ID: dict[str, SeriesSource] = {source.id: source for source in SERIES_SOURCES}
 SERIES_IDS: tuple[str, ...] = tuple(source.id for source in SERIES_SOURCES)
+
+# D-22: a fetch whose newest observation is older than the release lag plus its
+# cadence grace is „stale", never „fresh" (design §8 step 2). The graces are
+# sized so every source's legitimate arrears passes (NCBEILQ027S ~166 days).
+STALENESS_GRACE_DAYS: dict[str, int] = {
+    "daily": 10,
+    "monthly": 70,
+    "quarterly": 100,
+}
+
+
+def max_age_days(series: SeriesSource) -> int:
+    """The D-22 max-age bound: release lag plus the cadence grace."""
+
+    return series.release_lag_days + STALENESS_GRACE_DAYS[series.cadence]
 
 
 # --- Score bands (design §5) ------------------------------------------------
