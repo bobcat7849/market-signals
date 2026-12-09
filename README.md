@@ -46,6 +46,14 @@ README) are automated offline structural tests; no CI test touches the network.
 
 ## Run the pipeline locally
 
+Install the package and its dependencies from the checkout (the src layout is
+not importable until it is installed):
+
+```sh
+pip install -r requirements.txt
+pip install -e .
+```
+
 Offline, from a snapshot directory (the whole downstream system is a pure
 function of the snapshot and the run date):
 
