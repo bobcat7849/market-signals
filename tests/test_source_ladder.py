@@ -72,6 +72,8 @@ def test_unexpected_error_with_committed_series_degrades_to_stale_with_note(
     assert report.note_de.startswith("Quelle seit 2026-02-01 nicht aktualisiert")
     assert "ValueError" in report.note_de
     assert (raw / "WGC_CB_DEMAND.csv").read_text(encoding="utf-8") == committed
+    meta: Any = json.loads((raw / config.SNAPSHOT_META_FILE).read_text("utf-8"))
+    assert meta["series"]["WGC_CB_DEMAND"]["source"] == config.SNAPSHOT_SOURCE
 
 
 # --- Ticket #10 (D-22): max-age staleness gate ------------------------------

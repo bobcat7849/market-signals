@@ -524,6 +524,10 @@ def test_tc_4_11_both_fallbacks_fail_follows_ladder(
         assert (raw / f"{BITCOIN_PRICE_ID}.csv").read_text(encoding="utf-8") == (
             "date,value\n2025-05-01,80000\n"
         )
+        meta: Any = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
+        # The entry describes committed data, so it names the snapshot rung —
+        # not the chart-API rung whose fetch failed.
+        assert meta["series"][BITCOIN_PRICE_ID]["source"] == config.SNAPSHOT_SOURCE
     else:
         assert bitcoin.status == MISSING
         assert not (raw / f"{BITCOIN_PRICE_ID}.csv").exists()
@@ -567,6 +571,8 @@ def test_tc_4_11_gold_and_sp500_outage_never_uses_coingecko(
     if seeded:
         assert price_report.status == STALE
         assert (raw / f"{price_id}.csv").read_text(encoding="utf-8") == committed
+        meta: Any = json.loads((raw / "meta.json").read_text(encoding="utf-8"))
+        assert meta["series"][price_id]["source"] == config.SNAPSHOT_SOURCE
     else:
         assert price_report.status == MISSING
         assert not (raw / f"{price_id}.csv").exists()
@@ -687,6 +693,18 @@ def test_chart_429_is_named_and_falls_through_to_yfinance(tmp_path: Path) -> Non
         chart_transport=_chart_transport(status=429),
     )
     assert report.get(config.PRICE_BY_TICKER["^GSPC"].id).status == FRESH
+
+
+def test_chart_200_html_body_fails_the_rung() -> None:
+    with pytest.raises(SourceUnavailable) as error:
+        fetch_chart_history(
+            "GC=F",
+            period1=date(2024, 1, 1),
+            period2=date(2025, 1, 1),
+            transport=_chart_transport(body="<html><body>blocked</body></html>"),
+        )
+    assert "GC=F" in str(error.value)
+    assert str(error.value).startswith("Yahoo chart GC=F:")
 
 
 def test_stooq_keyed_round_trip_solves_challenge() -> None:

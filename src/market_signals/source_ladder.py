@@ -166,7 +166,7 @@ def run_source_ladder(
             snapshot_dir,
             series_id,
             entry(
-                source=entry_source,
+                source=config.SNAPSHOT_SOURCE,
                 url=url,
                 file_name=file_name,
                 observations=committed,

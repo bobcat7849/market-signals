@@ -583,3 +583,19 @@ def test_d19_missing_markers_are_dropped_not_forward_filled(tmp_path: Path) -> N
     assert reading.observation_date == date(2025, 1, 31)
     assert reading.value == pytest.approx(0.50)
     assert reading.status == OK
+
+
+# --- Ticket #8 review follow-up: Quellen names the chart-API primary ---------
+
+
+def test_methodik_quellen_names_the_price_chart_api_primary(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    code, out = run_cli(snapshot_dir)
+    assert code == 0
+
+    methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
+    quellen = methodik_html.split('<section id="quellen">', 1)[1]
+    assert config.PRICE_SOURCE_CHART in quellen
+    assert quellen.count(config.PRICE_SOURCE_CHART) == len(config.PRICE_SERIES)

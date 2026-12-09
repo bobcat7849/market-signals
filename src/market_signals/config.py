@@ -522,6 +522,7 @@ STOOQ_API_KEY_ENV = "STOOQ_API_KEY"
 PRICE_SOURCE_CHART = "Yahoo Finance (Chart API)"
 PRICE_SOURCE_STOOQ = "Stooq"
 PRICE_SOURCE_YFINANCE = "yfinance"
+SNAPSHOT_SOURCE = "Committed snapshot"
 
 
 @dataclass(frozen=True)
