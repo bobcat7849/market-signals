@@ -13,8 +13,8 @@
     "DFII10": {
       "file": "DFII10.csv",
       "note_de": null,
-      "observation_date": "2026-12-07",
-      "rows": 5986,
+      "observation_date": "2026-12-08",
+      "rows": 5987,
       "source": "FRED",
       "status": "fresh",
       "url": "https://fred.stlouisfed.org/series/DFII10"
@@ -58,29 +58,29 @@
     "PRICE_BITCOIN": {
       "file": "PRICE_BITCOIN.csv",
       "note_de": null,
-      "observation_date": "2026-12-09",
+      "observation_date": "2026-12-10",
       "rows": 4467,
       "source": "Yahoo Finance (Chart API)",
       "status": "fresh",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/BTC-USD?period1=1410912000&period2=1796774400&interval=1d"
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/BTC-USD?period1=1410912000&period2=1796860800&interval=1d"
     },
     "PRICE_GOLD": {
       "file": "PRICE_GOLD.csv",
       "note_de": null,
-      "observation_date": "2026-12-08",
-      "rows": 6594,
+      "observation_date": "2026-12-09",
+      "rows": 6595,
       "source": "Yahoo Finance (Chart API)",
       "status": "fresh",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF?period1=967593600&period2=1796774400&interval=1d"
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF?period1=967593600&period2=1796860800&interval=1d"
     },
     "PRICE_SP500": {
       "file": "PRICE_SP500.csv",
       "note_de": null,
-      "observation_date": "2026-12-08",
-      "rows": 11577,
+      "observation_date": "2026-12-09",
+      "rows": 11578,
       "source": "Yahoo Finance (Chart API)",
       "status": "fresh",
-      "url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?period1=347155200&period2=1796774400&interval=1d"
+      "url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?period1=347155200&period2=1796860800&interval=1d"
     },
     "SHILLER_CAPE": {
       "file": "SHILLER_CAPE.csv",
@@ -94,8 +94,8 @@
     "T10Y3M": {
       "file": "T10Y3M.csv",
       "note_de": null,
-      "observation_date": "2026-12-08",
-      "rows": 11235,
+      "observation_date": "2026-12-09",
+      "rows": 11236,
       "source": "FRED",
       "status": "fresh",
       "url": "https://fred.stlouisfed.org/series/T10Y3M"
