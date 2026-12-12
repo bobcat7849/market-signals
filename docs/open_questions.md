@@ -59,7 +59,7 @@ gracefully meanwhile (D-17 stale fallback per FR-008).
 **Blocking:** No  
 **Status:** Resolved  
 **Assumed:** Episodic holds — each steigend signal at a month-end starts one Horizon-length hold; further
-signals during an active 12-month hold are skipped (A-7).  
+signals during an active hold of the Horizon's length are skipped (A-7).  
 
 The direction call at a month-end is identical for both Horizons (the same Combined score), so two follower
 strategies exist only if the holding length differs. Readings: (a) episodic holds per Horizon — the default,
@@ -67,7 +67,7 @@ honest for a lump-sum follower; (b) one monthly-rebalanced long/cash strategy pe
 Horizons, which would drop FR-009's „per Horizon" split; (c) a 1/12 overlapping ladder portfolio.
 
 **Answer:** Reading (a) — episodic holds: at each month-end with a steigend call the follower holds the Asset
-for the Horizon's length, signals inside an active 12-month hold are skipped; FR-009 keeps the „per Horizon"
+for the Horizon's length, signals inside an active hold of the Horizon's length are skipped; FR-009 keeps the „per Horizon"
 split.  
 **Answered by:** bobcat7849, 2026-12-12  
 **Resolved in:** A-7 in docs/requirements.md with the FR-009 row  

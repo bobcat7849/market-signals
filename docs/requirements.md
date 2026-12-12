@@ -104,7 +104,7 @@ without a stage gate.
 - A-7 (FR-009): the comparison replays the Backtest's monthly grid: at each month-end with a steigend call
   the follower holds the Asset for the Horizon's length (rolling 30/365 days) at the same last-on-or-before
   prices, cash otherwise — no shorting; transaction costs and interest on cash are ignored (stated on the
-  Method page); signals inside an active 12-month hold are skipped. Buy&Hold buys at the window start and
+  Method page); signals inside an active hold of that Horizon's length are skipped. Buy&Hold buys at the window start and
   holds to the Datenstand. Computed from the snapshot's existing price series — no new source (C-003).
 - A-8 (FR-010): the interval is the 95 % Wilson score interval computed from the band's raw hits and Sample
   size (before the A-3 bounds); below the A-3 minimum Sample size no Hit rate and no interval display

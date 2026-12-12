@@ -18,7 +18,7 @@
 | Hit rate | Within a Score band, the share of past months in which the predicted direction actually occurred. | accuracy |
 | Sample size | The number of past months in the same Score band that a Hit rate is computed over. | |
 | Konfidenzintervall | The 95 % Wilson score interval shown beside every displayed Hit rate and Probability — computed from the band's raw hits and Sample size, never clamped; below the minimum Sample size neither rate nor interval shows. | |
-| Signal-Folge | The comparison's follower: at each month-end with a steigend call, hold the Asset for the Horizon's length; hold cash otherwise — no shorting, no early exit, signals inside an active 12-month hold skipped, costs and cash interest zero. | |
+| Signal-Folge | The comparison's follower: at each month-end with a steigend call, hold the Asset for the Horizon's length; hold cash otherwise — no shorting, no early exit, signals inside an active hold of that Horizon's length skipped, costs and cash interest zero. | |
 | Buy&Hold | The comparison's benchmark: bought at the Backtest window's start and held to the Datenstand, ignoring every signal. | |
 | Endwert | A comparison curve's value at the Datenstand; both curves are normalized to 100 at the Backtest window's start. | |
 | CAGR | The annualized growth rate of a comparison curve: (Endwert/100)^(365.25/days) − 1 over days = Datenstand − window start. | |
