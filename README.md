@@ -1,6 +1,7 @@
 # Market Signals
 
-Monthly German leading-indicator outlook for gold, bitcoin, and the S&P 500.
+Monthly German leading-indicator outlook for gold, bitcoin, and the S&P 500 —
+live at <https://bobcat7849.github.io/market-signals/>.
 GitHub Actions runs the pipeline on the first day of each month, commits the raw
 snapshot, and publishes the static site to GitHub Pages.
 
