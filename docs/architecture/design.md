@@ -11,6 +11,16 @@ superseding A-3's fixed mapping. The requirements wording that implies (A-3's mo
 fixed mapping, FR-004's „most likely direction", C-005's two-source framing, glossary
 „Probability") is flagged to the user for approval — no requirements file is changed here.
 
+**Stage 2, batch 2 (2026-12-12): FR-009–FR-012.** The four newly approved requirements come
+with A-7–A-10 recorded and OQ-003–OQ-006 resolved on their default readings (episodic holds
+per Horizon, recomputed previous Datenstand, weights fixed at publish, continuous bands
+re-pinned). D-24…D-28 below pin what those assumptions left to design time: the weight formula
+and its config home, the re-pinned Score-band table, the follower replay mechanics, the Wilson
+constant, and the change-block semantics. FR-002's Datenstand-stamp clause needs no
+requirements edit — `meta.json` simply does not implement it yet; D-28 closes that gap. The
+glossary's „Combined score" and „Score band" wording needs the stage-1 re-pin OQ-006
+anticipated — flagged for the user's edit, not changed here.
+
 ## 1. Problem
 
 A Visitor wants, once a month and without touching the repository, a German page per Asset
@@ -22,10 +32,11 @@ figure — with no server, no cost, and no black box (C-001, C-005, C-007).
 
 One scheduled GitHub Actions workflow runs a Python pipeline on the first day of each month
 (A-6) and on manual dispatch. The pipeline fetches all free inputs (FR-002), writes them to a
-committed raw-data snapshot, computes the nine indicator readings and Scores, sums each Asset's
-Combined score, replays the same rules over ~20 years (C-004, FR-005) and reads each Horizon's
-headline Probability from that one replay — the measured Hit rate of the current Score band
-(D-23, C-005) — and renders a static German site (C-002, C-006) that GitHub Pages serves.
+committed raw-data snapshot, computes the nine indicator readings and Scores, sums each
+Asset's weighted Combined score (D-24), replays the same rules over ~20 years (C-004, FR-005)
+and reads each Horizon's headline Probability from that one replay — the measured Hit rate of
+the current Score band with its 95 % interval (D-23, D-27, C-005) — and renders a static
+German site (C-002, C-006) that GitHub Pages serves.
 
 ```
 cron 17 5 1 * * ─┐                         ┌─ commit refreshed data/raw to main
@@ -34,13 +45,15 @@ workflow_dispatch┴─> Actions job (ubuntu) ─┤
                      fetch (FRED·WGC·Yale·Binance·yfinance·CoinGecko)
                        → raw-data snapshot data/raw (CSV + meta.json)
                        → indicators.py  (values + Scores, release-lag gated)
-                       → score.py       (Combined score, band, direction)
-                       → backtest.py    (monthly replay → hit rate = Probability, Sample size, window)
+                       → score.py       (weighted Combined score, band, direction)
+                       → backtest.py    (monthly replay → hit rate + Wilson interval, Sample size,
+                                               window, follower comparison, weight derivation)
                        → render.py      (index.html, methodik.html, data.json, styles.css)
 ```
 
 Everything downstream of the snapshot is a pure, deterministic function of
-`(snapshot, run-date)` — that boundary is the system's one test seam (§12).
+`(snapshot, run-date)` — that boundary is the system's one test seam (§12). The previous
+Datenstand is a snapshot property (D-28), so the seam's shape survives FR-011.
 
 ## 3. Verified data sources (design-time verification, checked 2026-12-08)
 
@@ -271,7 +284,10 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
     recomputable from the committed snapshot; the bound gets one Methodik sentence (NFR-005).
   - *Bands stay pooled:* {−6,−5} → −5 and {+5,+6} → +5 (glossary „Score band", `band_score`).
     The calibration unit is the Score band — the same unit the Trefferquote tables publish;
-    splitting the extremes would thin exactly the smallest cells further.
+    splitting the extremes would thin exactly the smallest cells further. **Superseded
+    2026-12-12 by D-25** (OQ-006 reading (a)): the integer bands and this pooling die with the
+    weighted Combined score; D-25's unbounded extremes keep the pooling intent on the new
+    value scale.
   - *Ausgewogen:* a Combined score of 0 shows „ausgewogen" with no percentage — §7 excludes
     s = 0 months from the replay, so no frequency exists; the old table's 50 placeholder dies
     (`data.json`'s `probability` is null there, matching the live bitcoin case).
@@ -284,10 +300,132 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   monotonicity and fixed mapping, FR-004's „most likely direction", C-005's two-source framing,
   glossary „Probability") is flagged for the user's edit, not changed by this design.
 
+- **D-24 Weighted Combined score: fixed indicator weights in config, fitted only by a
+  Maintainer-approved procedure (A-4 default, A-10, OQ-005 reading (a); serves FR-012, C-005,
+  NFR-003, NFR-005).** The Combined score becomes `S = Σ wᵢ·sᵢ` over the Asset's available
+  Scores — the weights are fixed floats in `config.py` (`INDICATOR_WEIGHTS`, keyed by
+  indicator id, each Asset's three summing to 1.0), so `S` lives on the same −2…+2 scale as
+  one indicator Score. Equal thirds are the recorded default until the first fit is published
+  (A-4); a missing indicator stays absent from the sum (D-13), its weight idling. The fit runs
+  deliberately, never at publish: on the same §7 replay grid, measure each indicator's
+  **isolated contribution** per Horizon — the share of grid months where that indicator's
+  Score alone predicted the outcome (its own sign, `sᵢ = 0` months excluded for it, same lag
+  gating, same last-on-or-before prices) — then `rawᵢ = max(0, mean over both Horizons of
+  (hit rateᵢ − 50 %))` and `wᵢ = rawᵢ / Σ raw`; all-zero raws keep the equal default.
+  `python -m market_signals --fit-weights --from-snapshot … --run-date …` prints the
+  derivation table (per indicator: both isolated hit rates with their n, raw, fitted weight)
+  and writes nothing; the Maintainer copies approved numbers into `config.py` as a reviewed
+  change. The pipeline never re-fits — weights are constants at publish, so the
+  `(snapshot, run-date)` seam and D-16 determinism keep their letter (OQ-005's rejection of
+  the silent self-fit). The Methodik page renders the weights from config and the isolated
+  hit rates recomputed in the same run — one window for the fit and the displayed Hit rates,
+  in-sample, stated (NFR-005); the derivation numbers move with the window while the weights
+  stay fixed, the accepted cost of A-10, one Methodik sentence. Alternatives rejected:
+  `|hit − 50|` (would reward an anti-predictive indicator by inverting it — the site scores
+  direction, never flips one), regression weights (a black box, C-005). Trade-offs, accepted:
+  in-sample weights; a zero-weight indicator keeps its row and Score on the site (FR-003)
+  while contributing nothing — visible in the weights table, not hidden; the float sum ends
+  the integer Combined score, so D-25 re-pins its bands and every test pinning the old integer
+  score or band ids changes once (§12).
+
+- **D-25 Score bands re-pinned for the weighted score: six half-open bands, „ausgewogen" stays
+  exactly `S = 0` (pinned 2026-12-12; OQ-006 reading (a), A-10; serves FR-004, FR-010, D-23,
+  D-27).** The integer grid −6…+6, `band_score`, and D-23's {−6,−5}/{+5,+6} pooling die; the
+  calibration unit becomes a value interval on the −2…+2 scale (half-open `[lower, upper)`, the
+  §5 convention; unbounded extremes keep the pooling intent):
+
+  | Band | Weighted-score interval |
+  |---|---|
+  | −3 | unter −1,50 |
+  | −2 | ab −1,50 bis unter −0,50 |
+  | −1 | ab −0,50 bis unter 0 |
+  | +1 | ab 0 bis unter +0,50 |
+  | +2 | ab +0,50 bis unter +1,50 |
+  | +3 | ab +1,50 |
+
+  Three tiers per side — weak, moderate, strong — read directly off the indicator scale:
+  under 0,50 the signals disagree; from 1,50 they are near-unanimous. `S = 0` is selected
+  before banding (as today: no prediction, no Sample size, „ausgewogen"; `data.json` carries
+  `null` for the band there), so band +1's left edge is never reached by a banded value.
+  Under the equal default `S = k/3`, and the map is monotone and symmetric: `k = ±1` → ±1,
+  `k = ±2, ±3, ±4` → ±2, `k = ±5, ±6` → ±3 — six bands pool today's eleven, thickening
+  exactly the cells D-23's `n ≥ 20` gate was thinning. Trade-offs, accepted: coarser than
+  today (a moderate band pools different consensus strengths — D-27's interval carries that
+  within-band honesty); the cut points 0,50/1,50 are design constants, printed beside the
+  table; `data.json`'s band ids change (schema 2) and every band-value pin in the suite
+  changes once (§12).
+
+- **D-26 Signal-following comparison: episodic holds replayed on the §7 grid — cash otherwise,
+  no shorting, zero costs, zero cash interest (A-7, OQ-003 reading (a); serves FR-009, C-003,
+  NFR-004).** One more consumer of the same replay pass, on the snapshot's existing daily price
+  series — no new source (C-003). At each simulated month-end the grid already scores: a
+  steigend call starts one Horizon-length hold (`HORIZON_DAYS` 30/365), entered at the last
+  price on or before the month-end, exited at the last price on or before month-end + days; a
+  hold is active on `[t, t + days)` and steigend signals strictly inside an active hold are
+  skipped; a fallend or „ausgewogen" month holds cash, never exits an active hold early,
+  never shorts. Both curves normalize to 100 at the window start. The follower marks to
+  market at every price date — flat in cash, `V(x) = V(t_entry)·P(x)/P(t_entry)` inside a
+  hold — and a hold still active at the Datenstand marks at the last available price
+  (unrealized, stated). Buy&Hold buys at the last price on or before the window start and
+  marks to the last price on or before the Datenstand. Per Asset and Horizon the site shows
+  Endwert, CAGR (`(Endwert/100)^(365.25/days) − 1` over `days = Datenstand − window start`),
+  and the maximum Drawdown of the marked curve, for Signal-Folge and Buy&Hold beside the
+  window (FR-005's window line). Honesty rules: no price series → the block shows „nicht
+  verfügbar" (§8 step 3); a month without an entry price starts no hold (the §7 skip); the
+  comparison is a full-window description, so A-8's `n ≥ 20` gate never applies to it.
+  Lookahead-free by the same construction — inputs at `t` lag-gated, outcomes via the §7
+  lookup — and the NFR-004 canary covers the comparison's numbers (§12). Trade-offs,
+  accepted: transaction costs, slippage, and interest on cash are ignored — stated on
+  Methodik; episodic 12-month holds miss re-entries inside a year (the OQ-003 (a) choice); an
+  unfinished hold's Endwert depends on the last mark — one Methodik sentence says so.
+
+- **D-27 Every displayed Hit rate and Probability carries its 95 % Wilson score interval,
+  computed from the band's raw hits and Sample size, never clamped (A-8; serves FR-010,
+  NFR-005).** One more field on the same `BandResult`: `z = 1.959963984540054` (config
+  constant, shown „1,96"), `p̂ = hits/n`,
+  `center = (p̂ + z²/2n)/(1 + z²/n)`,
+  `half = z·√(p̂(1−p̂)/n + z²/4n²)/(1 + z²/n)`, bounds `center ± half` in percent. The bounds
+  come from the raw frequency — the 5–95 % clamp (A-3) applies to the displayed point value
+  only, so a 20/20 band shows „95,0 % (95 %-KI 83,9–100,0 %)": the clamp keeps the point value
+  from claiming certainty, the interval keeps saying what 20 observations support. Below the
+  `n ≥ 20` gate D-23's rule is unchanged — no Hit rate and no interval, the Sample size stays
+  displayed; at „ausgewogen" neither shows (no prediction). The interval string rides beside
+  every displayed percentage — headline Probability, Trefferquote line, and the Methodik band
+  tables' new column — one derivation per (band, Horizon) in the one replay pass (D-23's
+  one-pass rule extends). Trade-offs, accepted: point value and interval can disagree at the
+  clamp edges — the honest direction; the interval is wide exactly where FR-010 wants the
+  Visitor to see the width.
+
+- **D-28 Signal change: the previous Datenstand is stamped into `meta.json`; the previous
+  readings are recomputed from the current snapshot at that date (A-9, OQ-004 reading (a);
+  serves FR-011, FR-002's stamp clause, C-003, NFR-003).** `meta.json` gains the stamp FR-002
+  already words: every live refresh writes the run date once (top-level `run_date`), and the
+  pipeline reads the committed stamp **before** the refresh overwrites it — that committed
+  value is the previous Datenstand `P`; `--from-snapshot` reads the given directory's stamp.
+  A snapshot without a stamp, or `P ≥ run date`, renders no change block — the honest
+  first-publish state. Then `P`'s readings are `compute_readings(asset, current snapshot, P)`
+  — the same lag-gated pure functions as the headline, at `P` — so source revisions can shift
+  a marker versus what was published then; Methodik states this, and `data.json` records `P`
+  so the recompute stays auditable offline (FR-002's clause). An indicator row is marked iff
+  its Score changed between that recompute and the current reading — any value change,
+  including a status change („nicht verfügbar" ↔ Score) — the marker showing the previous
+  Score. The asset line shows the Combined-score movement (`S_now` against the recomputed
+  `S_prev`, signed delta; both Horizons share it — the direction call is one number). The
+  direction streak: running for `N` months, `N` counted walking back over the §7 window's
+  month-ends from the last one on or before the Datenstand, stopping at the first month-end
+  whose recomputed direction differs; `N = 0` (the direction changed after the last
+  Monatsultimo) displays „neu". Pure `(snapshot, run-date)` throughout — `P` is a snapshot
+  property, the §12 seam keeps its shape, and no new source is touched (C-003). Trade-offs,
+  accepted: recomputed-not-as-published (OQ-004's choice — one pure seam; a revision can
+  move a marker); the streak is month-grained, so a mid-month flip shows „neu", not a
+  fractional month.
+
 ## 5. Scoring model (values fixed by this design; Methodik renders these tables from config)
 
 Every indicator produces one integer Score in −2…+2 (glossary). „Usable" means the observation
 satisfies its release lag (D-11). Values are the latest usable observations at the Datenstand.
+Indicator Scores stay integers — the weighting and the band re-pin happen above them (§6,
+D-24/D-25; this section's tables are unchanged, per OQ-006 reading (a)).
 
 **Absolute-band indicators:**
 
@@ -354,17 +492,22 @@ edge pinned, TC-2.02's boundary family can assert the exact values above — the
 strictly-interior restriction is lifted — and TC-2.01's anchor fixture (all strictly interior
 readings) is unaffected.
 
-## 6. Combined score → direction and Probability
+## 6. Combined score → direction and Probability (re-pinned 2026-12-12: D-24, D-25)
 
-Combined score `s` = sum of the Asset's three Scores (−6…+6); a missing indicator is simply
-absent from the sum (D-13) and the page says so. Direction: `s > 0` steigend, `s < 0` fallend,
-`s = 0` „ausgewogen" with no percentage (A-2, D-23). Score bands `{−6,−5}` and `{+5,+6}` stay
-pooled (glossary „Score band"). The displayed Probability is **D-23's calibrated frequency**:
-the Hit rate of the current band and Horizon from the one §7 replay pass, clamped to 5–95 %
-(A-3), displayed only from `n ≥ 20`, shown beside the Trefferquote and Sample size it equals
-(FR-005) — the same number, the same data basis. The Methodik page carries no fixed Probability
-table anymore: its per-band `n` and Hit rate tables (§7) are the mapping, and its text names the
-D-23 rules (NFR-005).
+Combined score `S` = the **weighted** sum of the Asset's available Scores, `Σ wᵢ·sᵢ` with the
+config-resident weights of D-24 — equal thirds until the first fit is published (A-4); a
+missing indicator is simply absent from the sum (D-13) and the page says so. `S` is a float on
+the same −2…+2 scale as one indicator Score. Direction: `S > 0` steigend, `S < 0` fallend,
+`S = 0` „ausgewogen" with no percentage (A-2, D-23). The Score bands are **D-25's six
+half-open intervals** — the table lives there; it is the calibration unit for every Hit rate,
+Probability, and interval below, and `S = 0` never enters it. The displayed Probability stays
+**D-23's calibrated frequency**: the Hit rate of the current band and Horizon from the one §7
+replay pass, clamped to 5–95 % (A-3), displayed only from `n ≥ 20`, now carrying **D-27's
+95 % Wilson interval** beside it and beside the Trefferquote and Sample size it equals
+(FR-005, FR-010) — the same number, the same data basis. The Methodik page carries no fixed
+Probability table: its per-band `n`, Hit rate, and interval tables (§7) are the mapping, its
+text names the D-23/D-27 rules, and it renders the weights and their derivation from config
+and the same pass (D-24, NFR-005).
 
 ## 7. Backtest (FR-005, C-004, C-005, NFR-004)
 
@@ -401,18 +544,77 @@ is never a substitute). The replay is thereby the pure function of `(snapshot, r
 declares: `run_backtests` takes the run date.
 
 At every month-end `t` in the window, with an outcome available: recompute each indicator from
-observations whose `date + release_lag ≤ t` (D-11), sum the Combined score, look up the band,
-predict the direction (`s = 0` predicts nothing). Outcome: Asset price at `t+30` calendar days
+observations whose `date + release_lag ≤ t` (D-11), weight-sum the Combined score (D-24), look
+up the D-25 band, predict the direction (`S = 0` predicts nothing). Outcome: Asset price at `t+30` calendar days
 versus `t` („1 Monat") and at `t+365` days versus `t` („12 Monate"), using the last available
 price on or before the target date; months whose outcome reaches past the data end are excluded
 per Horizon. Aggregate per (Asset, Horizon, band): Sample size `n` and Hit rate (share of
-months where the predicted direction occurred; `s = 0` months excluded — no prediction to hit).
+months where the predicted direction occurred; `S = 0` months excluded — no prediction to hit).
 The Asset card shows the **current** band's `n`, Hit rate, and the window next to each
 Probability (FR-005) — and that Hit rate **is** the headline Probability (D-23): one replay pass
 produces both numbers, bands with `n < 20` show „–" for both while their `n` stays displayed;
-the Methodik page lists every band's `n` and Hit rate per Asset.
+the Methodik page lists every band's `n`, Hit rate, and 95 % interval per Asset (D-27).
 The same lag rule produces the current headline, so the Backtest replays exactly what the site
 does today (C-005: „the same signals").
+
+**Wilson interval per band (D-27, FR-010).** The aggregation extends one field: every
+`(Asset, Horizon, band)` result carries the 95 % Wilson bounds of its raw `hits/n` — never
+clamped, `z` from config (A-8). Below the `n ≥ 20` gate D-23's rule stands: no Hit rate, no
+interval, the Sample size stays displayed. Worked pin: a 20/20 band shows Hit rate 95,0 %
+(clamped) with raw bounds 83,9–100,0 %.
+
+**Isolated indicator contributions and the weight fit (D-24, FR-012).** The same replay pass
+also measures each indicator alone: per Horizon, the share of grid months where that
+indicator's own Score predicted the outcome (`sᵢ = 0` months excluded for it, same lag gating,
+same last-on-or-before prices, its own n). These columns feed the Methodik derivation table;
+the `--fit-weights` invocation turns them into weights (D-24's formula) and writes nothing.
+The pipeline itself never re-fits — weights are constants in config, changed only by a
+Maintainer-approved edit (A-10, OQ-005 (a)); the fit and the displayed Hit rates share one
+window, in-sample, and the Methodik page says both.
+
+**Signal-following replay (D-26, FR-009).** A third consumer of the same grid: at each
+month-end the replay already scores, a steigend call starts one Horizon-length hold, entered
+at the last price on or before the month-end and exited at the last price on or before
+month-end + days; a hold is active on `[t, t + days)`, steigend signals strictly inside it
+are skipped (OQ-003 (a)); fallend or „ausgewogen" months hold cash — no shorting, no early
+exit. Both curves normalize to 100 at the window start; the follower marks to market at every
+price date (flat in cash), a hold still active at the Datenstand marks at the last available
+price; Buy&Hold buys at the last price on or before the window start and marks to the last
+price on or before the Datenstand. Per Asset and Horizon the site shows Endwert, CAGR
+(`(Endwert/100)^(365.25/days) − 1`, `days = Datenstand − window start`), and the maximum
+Drawdown of the marked curve, for Signal-Folge and Buy&Hold; transaction costs and interest
+on cash are zero and stated (A-7). No price series → the block shows „nicht verfügbar"
+(§8 step 3); months without an entry price start no hold (the same skip as the band replay).
+The comparison is descriptive — A-8's gate never applies to it. Lookahead-free by the same
+construction: inputs at `t` are lag-gated, outcome prices use the §7 lookup, and the NFR-004
+canary covers the comparison's numbers (§12).
+
+## 7a. Signal change since the previous Datenstand (FR-011, D-28)
+
+The snapshot metadata carries the stamp FR-002 already requires: every live refresh writes
+the run date once (top-level `run_date` in `meta.json`), and the pipeline reads the committed
+stamp **before** the refresh overwrites it — that committed value is the previous Datenstand
+`P`; `--from-snapshot` reads the given directory's stamp. A snapshot without a stamp, or
+`P ≥ run date`, renders no change block (the honest first-publish state). The change block
+itself:
+
+- **Recompute, don't replay the publish (OQ-004 (a)):** `P`'s readings are
+  `compute_readings(asset, current snapshot, P)` — the same lag-gated pure functions as the
+  headline, run at `P`. Source revisions can shift a marker versus what was published then;
+  the Methodik page states this, and `data.json` records `P` so the recompute stays auditable
+  offline (FR-002's clause).
+- **Flip markers:** an indicator row is marked iff its Score changed between the recomputed
+  `P` reading and the current one — any value change, including a status change
+  („nicht verfügbar" ↔ Score); the marker shows the previous Score.
+- **Combined-score movement:** the asset line shows `S_now` against the recomputed `S_prev`
+  with the signed delta (both Horizons share it — the direction call is one number).
+- **Direction streak:** the current direction has been running for `N` months, `N` counted
+  walking back over the §7 window's month-ends from the last one on or before the Datenstand,
+  stopping at the first month-end whose recomputed direction differs; `N = 0` (a change after
+  the last Monatsultimo) displays „neu".
+
+Pure `(snapshot, run-date)` throughout — `P` is a snapshot property, so the §12 seam keeps its
+shape, and no new source is touched (C-003).
 
 ## 8. Failure handling (FR-008)
 
@@ -426,7 +628,8 @@ Ladder per source, never per run:
    note; Backtest runs on the stale series.
 3. **No committed snapshot either** → the indicator row renders „nicht verfügbar", is excluded
    from the Combined score, and the Asset card states „2 von 3 Indikatoren"; price-history loss
-   additionally blanks the confidence block („Backtest nicht verfügbar") and the Probability
+   additionally blanks the confidence block („Backtest nicht verfügbar"), the D-26 comparison
+   block, and the Probability
    (D-23: without a replay there is no measured frequency, so the headline shows „–"); the
    score-based direction still publishes.
 4. **Hard failure (exit 1, no deploy)** only when every Asset would have zero usable indicators
@@ -448,20 +651,27 @@ frozen-but-answering source (D-22) are the anticipated residents of step 2.
 ```
 .github/workflows/monthly.yml   # schedule + dispatch → build → commit snapshot → deploy
 src/market_signals/
-  __main__.py    # CLI: --from-snapshot DIR | live fetch; --run-date YYYY-MM-DD; exit codes (§8)
+  __main__.py    # CLI: --from-snapshot DIR | live fetch; --run-date YYYY-MM-DD; --fit-weights
+                 #   (prints D-24's derivation, writes nothing); exit codes (§8)
   config.py      # single source of truth: assets, indicators, §5 thresholds, halving dates,
-                 #   release lags, §6 band pooling, the D-23 minimum-sample constant, source URLs,
+                 #   release lags, the D-24 indicator weights, the D-25 combined-score bands,
+                 #   the D-23 minimum-sample constant, the D-27 Wilson z, source URLs,
                  #   German one-line rationales
   fetch_fred.py, fetch_prices.py, fetch_wgc.py, fetch_cape.py, fetch_binance.py
                  # one fetch module per source family → normalized (date, value) frames + metadata
   source_ladder.py # the shared §8 ladder per source: fetch → stale snapshot → missing
   date_utils.py    # shared month_end helper (Shiller month-end mapping, backtest grid)
-  snapshot.py    # data/raw CSV + meta.json read/write; stale-fallback resolution (§8)
+  snapshot.py    # data/raw CSV + meta.json read/write; stale-fallback resolution (§8);
+                 #   the D-28 Datenstand stamp
   indicators.py  # pure: (frames, as-of) → per-indicator value, observation date, Score, status
-  score.py       # pure: scores → Combined score, band, direction; Probability = the same-pass
-                 #   band Hit rate (D-23), passed in — score.py never imports backtest
-  backtest.py    # pure: monthly replay → per-band n, Hit rate, window (§7)
-  render.py      # pure: results + config → site/ (index.html, methodik.html, data.json, styles.css)
+  score.py       # pure: scores → weighted Combined score (D-24), band (D-25), direction;
+                 #   Probability = the same-pass band Hit rate (D-23), passed in — score.py
+                 #   never imports backtest
+  backtest.py    # pure: monthly replay → per-band n, Hit rate + Wilson interval (D-27), window,
+                 #   the D-26 follower comparison, the D-24 fit's isolated contributions (§7)
+  render.py      # pure: results + config → site/ (index.html, methodik.html, data.json,
+                 #   styles.css); comparison tables (D-26), interval strings (D-27),
+                 #   change block (D-28)
 templates/       # Jinja2 (German site content, C-002)
 tests/fixtures/  # small synthetic snapshot series — no test ever reads shipped data/ contents
 data/raw/       # committed raw-data snapshot (FR-002)
@@ -506,16 +716,27 @@ is pure and offline-testable. No `scripts/` directory exists (D-14).
   the two Horizon headlines (direction + Probability — D-23's measured frequency, one decimal,
   „–" below the minimum n, no percentage at „ausgewogen"), the confidence line per Horizon
   (Hit rate, Sample size, window from §7 — the Hit rate identical to the headline Probability),
-  the three indicator rows — Wert, Beobachtungsdatum,
+  each displayed percentage with its 95 % interval (D-27), the Signal-Folge vs Buy&Hold table
+  per Horizon (Endwert, CAGR, maximum Drawdown over the stated window, D-26), the change block
+  since the previous Datenstand (D-28) — flip markers on changed indicator rows, the
+  Combined-score movement, the direction streak — and the three indicator rows — Wert,
+  Beobachtungsdatum,
   Score, one-line German rationale (FR-003) — plus any stale/missing notes (§8).
 - `methodik.html` — in German: the §5 threshold tables, the D-23 explanation of where the
-  Probability comes from (measured band Hit rate, minimum n, 5–95 % bounds), the Backtest
-  description with windows and the `s = 0` exclusion rule, all band tables (n, Hit rate), the
+  Probability comes from (measured band Hit rate, minimum n, 5–95 % bounds) with D-27's
+  interval (z, raw basis, gate), the D-24 weights table with its derivation and the fit
+  procedure (fixed at publish, Maintainer-approved change, in-sample statement), the Backtest
+  description with windows and the `S = 0` exclusion rule, all band tables (n, Hit rate,
+  95 % interval), the D-26 follower rules (episodic holds, skip rule, zero costs and cash
+  interest, mark-to-market, CAGR convention), the D-28 recompute and revision caveat, the
   release-lag list, and a Quellen section naming every source and its URL (NFR-005).
-  All threshold tables render from `config.py` (D-06).
+  All threshold, band, and weight tables render from `config.py` (D-06).
 - `data.json` — machine-readable mirror of every displayed number: Datenstand, per Asset the
-  indicators (id, value, observation date, Score, status), per Horizon direction, Probability,
-  band, n, Hit rate, window, and source URLs (FR-002/NFR-005 traceability).
+  indicators (id, value, observation date, Score, status), the weights with their derivation
+  columns (D-24), per Horizon direction, Probability, band, n, Hit rate with Wilson bounds
+  (D-27), window, the Signal-Folge/Buy&Hold metrics (D-26), the change block — previous
+  Datenstand, per-indicator previous Scores, Combined-score delta, direction streak (D-28) —
+  and source URLs (FR-002/NFR-005 traceability). `schema`: 2.
 - `styles.css` — one small stylesheet; no JavaScript anywhere (D-06). First load = index.html +
   styles.css ≈ tens of KB, far under the NFR-002 500 KB cap (asserted in tests).
 - All links relative (Pages serves under `/market-signals/`).
@@ -530,10 +751,13 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 
 - **Indicator units:** each §5 band edge, trend notch, halving seams, expanding-percentile
   correctness (a later-added high value must not change an earlier month's percentile).
-- **Score/probability units:** direction rule, band pooling, D-23's gate and clamp — plus the
+- **Score/probability units:** direction rule, the weighted sum with hand-set weights (D-24),
+  the D-25 band edges at exactly ±0,50/±1,50 (half-open owners; `S = 0` selected before
+  banding), D-23's gate and clamp — plus the
   same-number pin: the offline CLI's `data.json` must show every Horizon's `probability` equal
   to the current band's `hit_rate` (one pass), and a hand-computed mini-history fixture pins the
-  exact displayed value, the n = 19/20 gate boundary, and the 95/5 clamp.
+  exact displayed value, the n = 19/20 gate boundary, and the 95/5 clamp. A float-score
+  determinism pin covers the rendered precision (German comma, fixed decimals — D-16).
 - **Backtest:** a hand-computed mini-history fixture → exact n, Hit rate, window; release-lag
   gating (an observation inside its lag is invisible at `t`); **the NFR-004 canary**: run the
   Backtest twice, once with a series whose values are date-shifted 12 months into the past
@@ -556,6 +780,34 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 - **NFR-003 determinism:** two offline runs over the same fixture and run-date → byte-identical
   `site/` tree.
 - **NFR-002 weight:** sum of generated first-load files ≤ 500 KB.
+- **Weight fit (D-24, FR-012):** a synthetic history where one indicator predicts perfectly and
+  another anti-predicts → the fit yields the expected weights; an all-coin-flip history → the
+  equal fallback; `--fit-weights` prints and writes nothing; a normal publish run never changes
+  config. The isolated replay inherits the NFR-004 canary (a shifted series moves the
+  contributions).
+- **Follower comparison (D-26, FR-009):** hand-computed mini-price histories drive the
+  episodic replay — one steigend month → one hold's exact math; a second signal inside the hold
+  skipped, a signal at the hold's end date taken; fallend/„ausgewogen" months flat in cash; a
+  hold past the data end marked at the last price; CAGR and Drawdown closed forms on a linear
+  ramp; no prices → „nicht verfügbar"; the shifted-series canary covers the comparison's
+  numbers.
+- **Wilson interval (D-27, FR-010):** closed-form pins — 20/20 → point 95,0 (clamped) with raw
+  bounds 83,9–100,0; the n = 19/20 gate boundary shows the interval exactly where the Hit rate
+  shows; bounds never clamped; one derivation feeds headline, Trefferquote, and the Methodik
+  row.
+- **Change block (D-28, FR-011):** fixture snapshots carry a stamped previous Datenstand — a
+  Score flip marks and a non-flip does not; a status change marks; a mid-month direction
+  change → streak „neu"; an agreeing run → streak N; a missing stamp or `P ≥ R` → block
+  omitted; an appended revised observation shows the recompute stays pure and deterministic
+  (byte-identical reruns).
+- **FR-012's test impact (flagged; lands with ticket #16.1):** every test that pins band values
+  or equal-weight Combined scores changes when the weighted score lands — the hand-computed
+  band families and `combined_score_at` pins in `test_backtest.py` (TC-3.01…TC-3.08, the D-23
+  gate/clamp helper), the anchor and direction pins in `test_offline_pipeline.py`
+  (TC-2.01/2.06/2.07/2.08/2.10, flat, D-23 family), and the one-indicator sum pins in
+  `test_fetch.py` TC-4.03 and `test_fetch_sources.py` TC-5.07; `config.SCORE_BANDS`/
+  `band_score` are replaced by the D-25 table. All expected values are re-derived from the
+  synthetic fixtures, never from `data/`.
 - Per the DoR, no test asserts the contents of `data/` or any operator-owned file — fixtures
   are synthetic and drive the code's behavior.
 
@@ -571,11 +823,15 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
 | FR-006 German static site | §11 (C-002), Pages deploy (D-04) |
 | FR-007 Datenstand + observation dates | §11, D-11, §8 stale labels |
 | FR-008 partial-source failure | §8 ladder (D-13, D-17, D-18) |
+| FR-009 signal-following comparison | §7 replay (D-26), §11 comparison tables |
+| FR-010 calibration transparency | §7 (D-27), §11 interval strings |
+| FR-011 signal change | §7a (D-28), §11 change block |
+| FR-012 backtest-derived weights | §6 (D-24, D-25), §7 fit, §11 Methodik |
 | NFR-001 runtime | §10 budget |
 | NFR-002 page weight | §11, §12 test |
 | NFR-003 reproducibility | D-05, D-16, §12 test |
-| NFR-004 backtest integrity | D-10, D-11, §7, §12 canary |
-| NFR-005 traceability | D-06 (thresholds), D-23 (Probability provenance), §11 Methodik |
+| NFR-004 backtest integrity | D-10, D-11, D-26, §7, §12 canary |
+| NFR-005 traceability | D-06 (thresholds), D-23 (Probability), D-24/D-26/D-27/D-28 (weights, comparison, interval, change), §11 Methodik |
 | C-001…C-007 | D-04/D-12, C-002 §11, §3 request budget, §7 windows, §6 C-005, D-06 C-006, D-05 C-007 |
 
 ## 14. Task breakdown (children of issue #1)
@@ -591,10 +847,31 @@ Blocking edges: #1.2/#1.3/#1.4 need #1.1's snapshot seam and render path; #1.5 n
 | [#1.4] Fetch layer II: WGC/Yale/Binance | the three fragile-source fetchers through the same ladder, halving constants | [#1.1] |
 | [#1.5] Workflow + Pages | cron + dispatch pipeline that publishes the live site and commits the snapshot monthly | [#1.2], [#1.3], [#1.4] |
 
+### Batch 2 (2026-12-12): FR-009–FR-012 (children of the batch-2 parent issue)
+
+Bottom-up order; `[#16.k]` assumes the batch-2 parent is the tracker's next issue (#16) —
+renumber at creation. Genuine blocking edges only: [#16.5] is independent of [#16.1]–[#16.4]
+and may run in parallel. Every ticket drives code with synthetic fixtures — no shipped-data
+assertions (DoR); [#16.1] carries the FR-012 test-impact flag (§12).
+
+| Ticket | Delivers (end-to-end) | Blocked by | Test hooks and existing pins it touches |
+|---|---|---|---|
+| [#16.1] Weighted Combined score + re-pinned bands | `config` weights (equal thirds default, A-4) and the D-25 band table; the weighted sum in `score`, the band lookup, render band labels, `data.json` schema 2 — the site publishes with re-pinned bands under the equal default | — | units: weighted sum, D-25 band edges at ±0,50/±1,50, exact-0 „ausgewogen", float precision determinism. Re-pins every band-value and equal-weight pin: `test_backtest.py` TC-3.01–3.08 + D-23 helper, `test_offline_pipeline.py` TC-2.01/2.06/2.07/2.08/2.10 + flat + D-23 family, `test_fetch.py` TC-4.03, `test_fetch_sources.py` TC-5.07; replaces `config.SCORE_BANDS`/`band_score` |
+| [#16.2] FR-009 follower comparison | the D-26 episodic-hold replay on the same grid → Signal-Folge vs Buy&Hold Endwert/CAGR/maximum Drawdown per Asset and Horizon in `data.json` | [#16.1] | hand-computed mini-price fixtures: single hold, in-hold skip, signal at the hold's end, cash spells, truncated hold at the data end, CAGR/Drawdown closed forms, no-price → „nicht verfügbar"; the shifted-series canary covers the comparison |
+| [#16.3] FR-010 Wilson interval | the D-27 bounds on every `BandResult` (raw hits/n, unclamped, `z` from config; null below the gate) in `data.json` | [#16.1] | closed-form pins: 20/20 → 95,0 clamped with raw bounds 83,9–100,0; n = 19/20 boundary; unclamped-bounds pin; the same-number pin (headline = Trefferquote = interval) extends |
+| [#16.4] FR-012 weight fit | the D-24 isolated-contribution replay, the fit formula, `--fit-weights` (prints, never writes), the derivation columns in `data.json` | [#16.1] | synthetic histories: perfect predictor vs anti-predictor → expected weights; all-coin-flip → equal fallback; publish never changes config; the canary covers the contributions |
+| [#16.5] FR-002 Datenstand stamp | `meta.json` `run_date` written once per live refresh, read before overwrite, exposed to `--from-snapshot`; old snapshots behave as „no previous" | — | tmp-dir fixture snapshots: stamp written, overwritten, read; missing stamp → None; `test_fetch.py` TC-4.12's meta shape pin extends |
+| [#16.6] FR-011 change computation | the D-28 recompute at the previous Datenstand → per-indicator flip markers, Combined-score movement, direction streak in `data.json`; honest omission when no stamp or `P ≥ R` | [#16.5], [#16.1] | stamped fixtures: flip and non-flip, status change, mid-month direction change → streak „neu", agreeing run → N, revision stays pure and byte-identical |
+| [#16.7] Site pages: comparison, intervals, change | index gains the Signal-Folge/Buy&Hold tables per Horizon, the interval string beside every displayed percentage, the change block; final `data.json` shape | [#16.2], [#16.3], [#16.6] | rendered-string pins from the standard fixtures (German comma, interval beside every rate, marker only on the flipped row); page-weight ≤ 500 KB and no-JavaScript pins stay green |
+| [#16.8] Methodik batch 2 | the D-24 weights table + derivation + in-sample statement, the D-26 follower rules, the D-27 interval explanation, the D-28 recompute caveat, the band tables' interval column (NFR-005) | [#16.4], [#16.7] | renders-from-config pins (monkeypatched weights change the table, the D-06 pattern); German prose pins naming z, the gate, the zero-cost rule, and the revision caveat |
+
 ## 15. Out of scope
 
 Charts and interactivity (A-4), custom domain, legal pages (Impressum/Datenschutz — the
 Maintainer may add them as static pages later), alerting beyond GitHub's default failed-run
 email, any shrinkage or smoothing of the measured frequencies beyond D-23's gate and clamp (C-005
 forbids black boxes — the displayed number stays the measured share), live
-intraday data, and non-German content.
+intraday data, and non-German content. Batch 2 adds: transaction costs, slippage, and interest
+on cash in the follower comparison (A-7 pins zero, stated on Methodik), out-of-sample or
+periodic weight re-fitting (OQ-005 readings (b)/(c), rejected), the as-published past as the
+FR-011 basis (OQ-004 reading (b), rejected).
