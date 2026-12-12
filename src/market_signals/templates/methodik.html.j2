@@ -80,9 +80,60 @@
 
     <section id="wahrscheinlichkeiten">
       <h2>Kombinierter Score und Wahrscheinlichkeit</h2>
-      <p>Der kombinierte Score ist die Summe der drei Indikator-Scores eines Assets. Ein negativer Score bedeutet „fallend", ein positiver „steigend"; ein Score von 0 zeigt „ausgewogen" ohne Prozentangabe.</p>
+      <p>Der kombinierte Score ist die gewichtete Summe der drei Indikator-Scores eines Assets. Die Gewichte stehen in der Konfiguration und summieren sich je Asset auf 1,0; bis zur ersten Veröffentlichung gilt die gleiche Gewichtung von einem Drittel je Indikator. Ein negativer Score bedeutet „fallend", ein positiver „steigend"; ein Score von 0 zeigt „ausgewogen" ohne Prozentangabe.</p>
+      <h3>Score-Bänder</h3>
+      {% include "score_bands.html.j2" %}
       <p>Die angezeigte Wahrscheinlichkeit ist die gemessene Trefferquote des Score-Bands im Backtest. Sie gilt für das aktuelle Band des Assets und den jeweiligen Horizont und stammt aus demselben Lauf, der die Ausblick-Zahlen erzeugt; sie ist identisch mit der Trefferquote der Konfidenzzeile.</p>
       <p>Die Wahrscheinlichkeit erscheint erst ab einer Stichprobe von n ≥ {{ min_band_sample_size }}; darunter zeigt sie „–", die Stichprobe bleibt sichtbar. Sie wird auf {{ probability_min }}–{{ probability_max }} % begrenzt, damit eine gemessene Quote von 100 % oder 0 % nicht als Gewissheit erscheint. Ohne Backtest gibt es keine Prozentangabe.</p>
+    </section>
+
+    <section id="gewichte">
+      <h2>Indikator-Gewichte</h2>
+      <p>Der kombinierte Score gewichtet jeden Indikator mit seinem festen Beitragsgewicht; je Asset summieren sich die drei Gewichte auf 1,0. Die Gewichte stehen als feste Konstanten in der Konfiguration und ändern sich nur durch eine vom Maintainer freigegebene Anpassung, nie durch einen Lauf.</p>
+      <p>Die Herleitung wird im selben Lauf aus den Beiträgen neu berechnet: Je Indikator zählen die Monatsultimos, an denen sein eigener Score eine Richtung vorgab (Score 0 bleibt für ihn aus), getrennt je Horizont mit eigener Stichprobe n und Trefferquote. Der Rohbeitrag ist der auf null begrenzte Mittelwert der beiden Trefferquoten über 50 %; ein Horizont ohne Stichprobe bleibt außer Ansatz. Das Gewicht verteilt den Rohbeitrag auf die Summe aller Rohbeiträge.</p>
+      <p>Die Gewichte wurden auf demselben Fenster gefittet, auf dem auch die angezeigten Trefferquoten gemessen werden (In-Sample). Die Herleitungszahlen bewegen sich mit dem Fenster, die Gewichte bleiben fest.</p>
+      {% for table in weight_tables %}
+      <h3>{{ table.name }}</h3>
+      <table class="weights" data-asset="{{ table.id }}">
+        <caption>Beitragsgewichte für {{ table.name }}</caption>
+        <thead>
+          <tr><th>Indikator</th>{% for horizon in table.horizons %}<th>Trefferquote {{ horizon.label }}</th>{% endfor %}<th>Rohbeitrag (Pp)</th><th>Gewicht</th></tr>
+        </thead>
+        <tbody>
+          {% for row in table.rows %}
+          <tr data-indicator="{{ row.id }}" data-weight="{{ row.weight }}">
+            <td>{{ row.name }}</td>
+            {% for cell in row.horizons %}<td>{{ cell.display }}</td>{% endfor %}
+            <td>{{ row.raw_display }}</td>
+            <td>{{ row.weight_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endfor %}
+      <p class="note">Ohne Backtest bleibt die Herleitung leer; die Gewichte aus der Konfiguration erscheinen weiterhin.</p>
+    </section>
+
+    <section id="konfidenzintervall">
+      <h2>Konfidenzintervall</h2>
+      <p>Jede angezeigte Trefferquote und Wahrscheinlichkeit trägt ihr 95-%-Konfidenzintervall nach Wilson. Es wird aus den rohen Treffern und der Stichprobe n des Score-Bands berechnet; die Punktquote wird dafür nicht begrenzt.</p>
+      <p>Mit p̂ = Treffer/n und z = {{ wilson_z_display }} lauten Mitte und Halbbreite: (p̂ + z²/2n)/(1 + z²/n) und z·√(p̂(1−p̂)/n + z²/4n²)/(1 + z²/n); die Grenzen sind Mitte ± Halbbreite in Prozent.</p>
+      <p>Die Grenzen werden nie auf {{ probability_min }}–{{ probability_max }} % gestutzt; diese Begrenzung gilt nur für den angezeigten Prozentwert. Unter n ≥ {{ min_band_sample_size }} zeigt die Seite weder Trefferquote noch Intervall, die Stichprobe bleibt sichtbar.</p>
+      <p>Die Band-Tabellen unter „Backtest" zeigen dieselbe Ableitung: je Score-Band und Horizont Stichprobe, Trefferquote und Intervall aus einem einzigen Backtest-Lauf.</p>
+    </section>
+
+    <section id="signal-folge">
+      <h2>Signal-Folge gegenüber Buy&amp;Hold</h2>
+      <p>Die Signal-Folge setzt die Richtungssignale desselben Backtests um: Bei jedem Monatsultimo mit „steigend" hält sie das Asset für die Länge des Horizonts — 30 Tage (1 Monat) bzw. 365 Tage (12 Monate). Einstieg und Ausstieg nutzen den letzten Preis am oder vor dem jeweiligen Datum. Signale innerhalb einer laufenden Haltedauer werden übersprungen.</p>
+      <p>Ohne Signal bleibt das Kapital in Bargeld. Es wird nie leerverkauft und eine laufende Haltedauer nie vorzeitig beendet. Transaktionskosten und Zinsen auf Bargeld werden ignoriert.</p>
+      <p>Buy&amp;Hold kauft am Fensterbeginn und hält bis zum Datenstand, ohne auf Signale zu achten. Beide Kurven starten bei 100. Eine am Datenstand noch laufende Haltedauer wird zum letzten verfügbaren Preis markiert; dieser Endwert ist unrealisiert.</p>
+      <p>Je Asset und Horizont erscheinen Endwert, CAGR und maximaler Drawdown. Der CAGR rechnet mit {{ cagr_days_display }} Tagen je Jahr: (Endwert/100)^({{ cagr_days_display }}/Tage) − 1 über Tage = Datenstand − Fensterbeginn.</p>
+    </section>
+
+    <section id="veraenderung">
+      <h2>Veränderung seit dem letzten Datenstand</h2>
+      <p>Die Ausblick-Seite markiert jeden Indikator, dessen Score sich seit dem letzten Datenstand geändert hat, und zeigt den vorherigen Score. Der kombinierte Score erscheint als Veränderung gegenüber diesem Datenstand; die Richtungsdauer zählt die Monatsultimos mit unveränderter Richtung, und „neu" bedeutet, dass die Richtung nach dem letzten Monatsultimo gewechselt hat.</p>
+      <p>Die früheren Werte werden aus dem aktuellen Rohdaten-Schnappschuss zum damaligen Datenstand neu berechnet, nicht aus der damaligen Veröffentlichung übernommen. Quellenrevisionen können den rückwirkend berechneten Stand deshalb vom damals veröffentlichten unterscheiden.</p>
     </section>
 
     <section id="backtest">
@@ -96,7 +147,7 @@
       <table class="backtest" data-asset="{{ table.id }}" data-horizon="{{ horizon.id }}">
         <caption>Trefferquote je Score-Band für {{ table.name }} ({{ horizon.label }})</caption>
         <thead>
-          <tr><th>Score-Band</th><th>Stichprobe n</th><th>Trefferquote</th></tr>
+          <tr><th>Score-Band</th><th>Stichprobe n</th><th>Trefferquote</th><th>95 %-KI</th></tr>
         </thead>
         <tbody>
           {% for row in horizon.rows %}
@@ -104,6 +155,7 @@
             <td>{{ row.band_display }}</td>
             <td>{{ row.sample_size }}</td>
             <td>{{ row.hit_rate_display }}</td>
+            <td>{{ row.interval_bounds_display }}</td>
           </tr>
           {% endfor %}
         </tbody>

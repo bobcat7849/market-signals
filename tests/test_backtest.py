@@ -19,13 +19,21 @@ from typing import Any
 import pytest
 
 from market_signals import config
+from market_signals.__main__ import main
 from market_signals.backtest import (
+    HorizonContribution,
+    IndicatorContribution,
     band_hit_rates,
+    buyhold_curve,
     combined_score_at,
+    curve_metrics,
+    fit_weights,
+    follower_curve,
     month_ends,
     price_on_or_before,
     run_backtest,
     run_backtests,
+    wilson_bounds,
     window_start,
 )
 from market_signals.indicators import compute_readings
@@ -94,23 +102,44 @@ def _band_signature(
     return tuple(signature)
 
 
+def _follower_signature(
+    results: dict[str, Any],
+) -> tuple[tuple[str, str, float | None, float | None], ...]:
+    signature = []
+    for asset_id, result in results.items():
+        for follower in result.followers:
+            signature.append(
+                (
+                    asset_id,
+                    follower.horizon_id,
+                    None if follower.signal is None else round(follower.signal.endwert, 6),
+                    None
+                    if follower.buy_and_hold is None
+                    else round(follower.buy_and_hold.endwert, 6),
+                )
+            )
+    return tuple(signature)
+
+
 # --- TC-3.01 ----------------------------------------------------------------
 
 # Hand-computed from the fixture: gold's real yield is +1 (0.50) and steps to
-# -2 (2.60) on 2025-06-30, so the Combined score is +2 through 2025-06 and -1
-# from 2025-07 (the 2-day lag hides each month-end observation at that month).
+# -2 (2.60) on 2025-06-30, so the weighted Combined score is +2/3 through
+# 2025-06 and -1/3 from 2025-07 (the 2-day lag hides each month-end observation
+# at that month); D-25 maps those to bands +2 and -1. Bitcoin's old sums +2 and
+# +3 pool into D-25 band +2; S&P 500's old sums -4 and -2 pool into -2.
 # D-23's gate hides the Hit rate below n = 20; the counts stay hand-computed.
 GOLD_BANDS = {
     "1m": {-1: (9, None), 2: (30, 76.666667)},
     "12m": {2: (28, 64.285714)},
 }
 BITCOIN_BANDS = {
-    "1m": {1: (9, None), 2: (6, None), 3: (12, None)},
-    "12m": {1: (9, None), 3: (7, None)},
+    "1m": {1: (9, None), 2: (18, None)},
+    "12m": {1: (9, None), 2: (7, None)},
 }
 SP500_BANDS = {
-    "1m": {-4: (17, None), -2: (1, None), -1: (1, None)},
-    "12m": {-4: (6, None), -2: (1, None), -1: (1, None)},
+    "1m": {-2: (18, None), -1: (1, None)},
+    "12m": {-2: (7, None), -1: (1, None)},
 }
 EXPECTED_BANDS = {
     "gold": GOLD_BANDS,
@@ -131,7 +160,7 @@ def test_tc_3_01_hand_computed_replay(
         for horizon_id in ("1m", "12m"):
             rows = _bands(assets[asset_id], horizon_id)
             expected = horizons.get(horizon_id, {})
-            for band in config.SCORE_BANDS:
+            for band in (entry.score for entry in config.COMBINED_SCORE_BANDS):
                 row = rows[band]
                 if band in expected:
                     sample_size, hit_rate = expected[band]
@@ -145,9 +174,10 @@ def test_tc_3_01_hand_computed_replay(
                     assert row["hit_rate"] is None
 
     # The Asset card shows the current band's n and Hit rate next to each
-    # Probability (FR-005, D-23): gold's current Combined score is -1 at
-    # 2026-05-31, and its n = 9 is below the gate, so no frequency shows.
-    assert assets["gold"]["combined_score"] == -1
+    # Probability (FR-005, D-23): gold's current weighted Combined score is
+    # -1/3 at 2026-05-31 (band -1), and its n = 9 is below the gate, so no
+    # frequency shows.
+    assert assets["gold"]["combined_score"] == pytest.approx(-1 / 3, abs=1e-6)
     for horizon in assets["gold"]["horizons"]:
         if horizon["id"] == "1m":
             assert horizon["sample_size"] == 9
@@ -175,16 +205,20 @@ def test_tc_3_02_release_lag_gating(
     wgc_snapshot["WGC_CB_DEMAND"] = _append(
         backtest_snapshot["WGC_CB_DEMAND"], Observation(date(2026, 4, 1), 500.0)
     )
-    assert combined_score_at(gold, wgc_snapshot, may) == -1
-    assert combined_score_at(gold, wgc_snapshot, june) == 0
+    assert combined_score_at(gold, wgc_snapshot, may) == pytest.approx(-1 / 3, abs=1e-6)
+    assert combined_score_at(gold, wgc_snapshot, june) == pytest.approx(0.0)
 
     # A 30-day-lag monthly series (M2SL): the 2024-01-15 observation is
     # invisible on 2024-01-31 and visible on 2024-02-29.
     bitcoin = config.ASSET_BY_ID["bitcoin"]
     m2_snapshot = dict(backtest_snapshot)
     m2_snapshot["M2SL"] = _append(backtest_snapshot["M2SL"], Observation(date(2024, 1, 15), 118.0))
-    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 1, 31)) == 1
-    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 2, 29)) == 2
+    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 1, 31)) == pytest.approx(
+        1 / 3, abs=1e-6
+    )
+    assert combined_score_at(bitcoin, m2_snapshot, date(2024, 2, 29)) == pytest.approx(
+        2 / 3, abs=1e-6
+    )
 
 
 # --- TC-3.03 ----------------------------------------------------------------
@@ -222,20 +256,21 @@ def test_tc_3_04_score_zero_months_excluded(
 ) -> None:
     sp500 = config.ASSET_BY_ID["sp500"]
     # The engineered stretch: CAPE's latest value is its historical minimum
-    # (+2), Buffett's ratio its maximum (-2), the yield curve 0 -> s = 0.
+    # (+2), Buffett's ratio its maximum (-2), the yield curve 0 -> S = 0.
     for month in (date(2023, 6, 30), date(2024, 6, 30)):
-        assert combined_score_at(sp500, backtest_snapshot, month) == 0
+        assert combined_score_at(sp500, backtest_snapshot, month) == pytest.approx(0.0)
 
     code, out = run_cli(backtest_snapshot_dir, run_date="2026-05-31")
     assert code == 0
     asset = _asset_map(_read_data(out))["sp500"]
     for horizon_id in ("1m", "12m"):
         rows = _bands(asset, horizon_id)
-        assert rows[0]["sample_size"] == 0
-        assert rows[0]["hit_rate"] is None
-    # 19 months have a prediction and an outcome; the 20 s=0 months (plus the
+        # S = 0 is selected before banding and never gets a band row.
+        assert 0 not in rows
+    # 19 months have a prediction and an outcome; the s=0 months (plus the
     # outcome-less last months) never inflate any band.
     assert sum(row["sample_size"] for row in _bands(asset, "1m").values()) == 19
+    assert sum(row["sample_size"] for row in _bands(asset, "12m").values()) == 8
 
     methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
     assert "Monate mit kombiniertem Score 0 werden ausgeschlossen" in methodik_html
@@ -258,8 +293,8 @@ def test_tc_3_05_horizon_truncation_is_per_horizon(
     # Horizon, never global.
     expected = {
         ("gold", 2): (30, 28),
-        ("bitcoin", 3): (12, 7),
-        ("sp500", -4): (17, 6),
+        ("bitcoin", 2): (18, 7),
+        ("sp500", -2): (18, 7),
     }
     for (asset_id, band), (one_month, twelve_months) in expected.items():
         rows_1m = _bands(assets[asset_id], "1m")
@@ -368,21 +403,22 @@ def test_tc_3_08_full_band_table_including_empty_bands(
         for match in _BACKTEST_ROW.finditer(methodik_html)
     ]
     # Every Asset and Horizon lists every published Score band, even empty.
-    assert len(rows) == len(config.ASSETS) * len(config.HORIZONS) * len(config.SCORE_BANDS)
+    band_ids = tuple(entry.score for entry in config.COMBINED_SCORE_BANDS)
+    assert len(rows) == len(config.ASSETS) * len(config.HORIZONS) * len(band_ids)
     seen = {(asset_id, horizon_id, band) for asset_id, horizon_id, band, _, _ in rows}
     expected = {
         (asset.id, horizon.id, band)
         for asset in config.ASSETS
         for horizon in config.HORIZONS
-        for band in config.SCORE_BANDS
+        for band in band_ids
     }
     assert seen == expected
 
-    # Empty bands render honestly instead of being hidden.
-    assert sum(1 for *_, sample_size, _ in rows if sample_size == 0) == 66 - 14
-    sp500_band_zero = [row for row in rows if row[0] == "sp500" and row[2] == 0]
-    assert len(sp500_band_zero) == 2
-    assert all(row[3] == 0 and row[4] == "" for row in sp500_band_zero)
+    # Empty bands render honestly instead of being hidden. Non-empty cells:
+    # gold 2+1, bitcoin 2+2, sp500 2+2 = 11 of 36.
+    assert sum(1 for *_, sample_size, _ in rows if sample_size == 0) == 36 - 11
+    # S = 0 is selected before banding and never gets a band row.
+    assert all(band != 0 for _, _, band, _, _ in rows)
     assert "Stichprobe n" in methodik_html
 
     # D-23's gate is visible in the one table: below n = 20 the Hit rate is
@@ -427,6 +463,28 @@ def test_d23_methodik_backtest_section_pins_the_source_and_gate(
             assert match.group(5) != ""
             assert "<td>–</td>" not in row
 
+    # #24 / D-27: the same one BandResult derivation feeds the new interval
+    # column and the explanation; the bounds are never clamped.
+    assert methodik_html.count("<th>95 %-KI</th>") == len(config.ASSETS) * len(config.HORIZONS)
+    interval_section = methodik_html.split('<section id="konfidenzintervall">', 1)[1]
+    assert "z = 1,96" in interval_section
+    assert f"nie auf {config.PROBABILITY_MIN}–{config.PROBABILITY_MAX} % gestutzt" in (
+        interval_section
+    )
+    results = run_backtests(load_snapshot(backtest_snapshot_dir), date(2026, 5, 31))
+    for match in rows:
+        result = results[match.group(1)].horizon(match.group(2))
+        assert result is not None
+        band = result.for_band(int(match.group(3)))
+        assert band is not None
+        row = methodik_html[match.start() : methodik_html.index("</tr>", match.end())]
+        if band.interval_low is None or band.interval_high is None:
+            assert "<td>–</td>" in row
+        else:
+            low = f"{band.interval_low:.1f}".replace(".", ",")
+            high = f"{band.interval_high:.1f}".replace(".", ",")
+            assert f"<td>{low}–{high} %</td>" in row
+
 
 # --- D-23 calibration gate and clamp at the exact n = 19/20 boundary -------
 
@@ -445,8 +503,8 @@ def _calibration_snapshot(
 ) -> tuple[dict[str, list[Observation]], date]:
     """Gold-only synthetic history whose current band fills exactly ``months`` times.
 
-    The three gold indicators are constant (+1, 0, +1 -> Combined score +2),
-    so every simulated month lands in band +2. The 70-day WGC lag and the
+    The three gold indicators are constant (+1, 0, +1 -> weighted S = +2/3),
+    so every simulated month lands in D-25 band +2. The 70-day WGC lag and the
     3-month average put the window start at 2023-05-31.
     """
 
@@ -517,7 +575,7 @@ def test_d23_gate_and_clamp_at_the_boundary(tmp_path: Path) -> None:
     assert one_month["probability"] == pytest.approx(95.0)
     index_html = (out / "index.html").read_text(encoding="utf-8")
     assert "steigend · 95,0 %" in index_html
-    assert "Trefferquote 95,0 % · n = 20" in index_html
+    assert "Trefferquote 95,0 % (95 %-KI 83,9–100,0 %) · n = 20" in index_html
     methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
     assert 'data-n="20" data-hit-rate="95.000000"' in methodik_html
     assert "<td>95,0 %</td>" in methodik_html
@@ -531,7 +589,7 @@ def test_d23_gate_and_clamp_at_the_boundary(tmp_path: Path) -> None:
     assert one_month["probability"] == pytest.approx(5.0)
     index_html = (out / "index.html").read_text(encoding="utf-8")
     assert "steigend · 5,0 %" in index_html
-    assert "Trefferquote 5,0 % · n = 20" in index_html
+    assert "Trefferquote 5,0 % (95 %-KI 0,0–16,1 %) · n = 20" in index_html
     methodik_html = (out / "methodik.html").read_text(encoding="utf-8")
     assert 'data-n="20" data-hit-rate="5.000000"' in methodik_html
     assert "<td>5,0 %</td>" in methodik_html
@@ -605,3 +663,576 @@ def test_rerun_past_datenstand_reproduces_the_truncated_grid(
         assert asset["backtest"]["window_end"] == "2026-06-30"
 
     assert _sample_sizes(late) == _sample_sizes(early)
+
+
+# --- #18 / D-26: Signal-Folge versus Buy&Hold (TC-3.09..TC-3.16) -----------
+
+
+def test_tc_3_09_single_hold_closed_form() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 2, 15)
+    prices = [
+        Observation(date(2023, 12, 29), 100.0),
+        Observation(date(2024, 1, 10), 110.0),
+        Observation(date(2024, 1, 31), 130.0),
+        Observation(date(2024, 2, 15), 140.0),
+    ]
+    curve = follower_curve(prices, {date(2024, 1, 1): 2.0 / 3.0}, 30, start, run_date)
+    buyhold = buyhold_curve(prices, start, run_date)
+    assert curve is not None
+    assert buyhold is not None
+    signal = curve_metrics(curve, start, run_date)
+    hold = curve_metrics(buyhold, start, run_date)
+
+    # Entry = last price on or before the signal (2023-12-29, 100), exit =
+    # last on or before 2024-01-31 (130): Endwert = 100 * 130 / 100.
+    assert signal.endwert == pytest.approx(130.0)
+    # CAGR over Datenstand - window start = 45 days.
+    assert signal.cagr == pytest.approx(1.3 ** (365.25 / 45.0) - 1.0)
+    # Buy&Hold buys at the window start, marks to the Datenstand.
+    assert hold.endwert == pytest.approx(140.0)
+    assert hold.cagr == pytest.approx(1.4 ** (365.25 / 45.0) - 1.0)
+
+
+def test_tc_3_10_steigend_inside_hold_never_reenters() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 2, 15)
+    prices = [
+        Observation(date(2023, 12, 29), 100.0),
+        Observation(date(2024, 1, 10), 110.0),
+        Observation(date(2024, 1, 31), 130.0),
+        Observation(date(2024, 2, 15), 140.0),
+    ]
+    single = follower_curve(prices, {date(2024, 1, 1): 1.0}, 30, start, run_date)
+    inside = follower_curve(
+        prices,
+        {date(2024, 1, 1): 1.0, date(2024, 1, 15): 1.0},
+        30,
+        start,
+        run_date,
+    )
+    assert single is not None
+    assert inside is not None
+    # 2024-01-15 lies strictly inside [2024-01-01, 2024-01-31): skipped.
+    assert inside == single
+
+
+def test_tc_3_11_signal_at_hold_end_starts_a_new_hold() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 3, 10)
+    prices = [
+        Observation(date(2023, 12, 29), 100.0),
+        Observation(date(2024, 1, 31), 130.0),
+        Observation(date(2024, 2, 15), 135.0),
+        Observation(date(2024, 3, 4), 150.0),
+        Observation(date(2024, 3, 10), 160.0),
+    ]
+    curve = follower_curve(
+        prices,
+        {date(2024, 1, 1): 1.0, date(2024, 1, 31): 1.0},
+        30,
+        start,
+        run_date,
+    )
+    assert curve is not None
+    metrics = curve_metrics(curve, start, run_date)
+
+    # Hold 1: 100 -> 130. The signal exactly at 2024-01-31 — the end of the
+    # half-open [2024-01-01, 2024-01-31) — starts hold 2 at 130, exited at
+    # 135: 100 * 130/100 * 135/130 = 135. A skipped re-entry would stop at 130.
+    assert metrics.endwert == pytest.approx(135.0)
+    assert abs(metrics.endwert - 130.0) > 1e-9
+    # Afterwards cash: the later 150/160 prices never mark the curve.
+    assert curve[-1][0] == run_date
+    assert curve[-1][1] == pytest.approx(135.0)
+
+
+def test_tc_3_12_cash_spells_stay_flat_and_never_short() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 3, 31)
+    prices = [
+        Observation(date(2023, 12, 29), 100.0),
+        Observation(date(2024, 1, 31), 130.0),
+        Observation(date(2024, 2, 15), 90.0),
+        Observation(date(2024, 3, 31), 60.0),
+    ]
+    signals = {date(2024, 1, 1): 1.0, date(2024, 2, 1): -1.0, date(2024, 3, 1): 0.0}
+    curve = follower_curve(prices, signals, 30, start, run_date)
+    buyhold = buyhold_curve(prices, start, run_date)
+    assert curve is not None
+    assert buyhold is not None
+
+    signal = curve_metrics(curve, start, run_date)
+    assert signal.endwert == pytest.approx(130.0)
+    # From 2024-01-31 the follower is flat in cash: the 90/60 fall never moves
+    # it and a fallend/„ausgewogen" month never shorts or exits early.
+    after_exit = [(day, value) for day, value in curve if day >= date(2024, 1, 31)]
+    assert after_exit
+    assert all(value == pytest.approx(130.0) for _, value in after_exit)
+    assert signal.max_drawdown == pytest.approx(0.0)
+
+    hold = curve_metrics(buyhold, start, run_date)
+    assert hold.endwert == pytest.approx(60.0)
+    assert hold.max_drawdown == pytest.approx((130.0 - 60.0) / 130.0)
+
+
+def test_tc_3_13_unfinished_hold_marks_at_last_available_price() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 2, 15)
+    prices = [
+        Observation(date(2023, 12, 29), 100.0),
+        Observation(date(2024, 1, 31), 130.0),
+        Observation(date(2024, 2, 15), 140.0),
+    ]
+    curve = follower_curve(prices, {date(2024, 1, 1): 1.0}, 365, start, run_date)
+    assert curve is not None
+    # Exit target 2024-12-31 lies past the Datenstand: the open hold marks at
+    # the last price on or before 2024-02-15.
+    assert curve[-1][0] == date(2024, 2, 15)
+    assert curve[-1][1] == pytest.approx(140.0)
+    assert curve_metrics(curve, start, run_date).endwert == pytest.approx(140.0)
+
+
+def test_tc_3_14_cagr_and_drawdown_closed_forms() -> None:
+    start = date(2024, 1, 1)
+    run_date = date(2024, 1, 4)
+    days = (run_date - start).days
+    assert days == 3
+
+    prices = [
+        Observation(date(2024, 1, 1), 100.0),
+        Observation(date(2024, 1, 2), 110.0),
+        Observation(date(2024, 1, 3), 90.0),
+        Observation(date(2024, 1, 4), 120.0),
+    ]
+    buyhold = buyhold_curve(prices, start, run_date)
+    assert buyhold is not None
+    hold = curve_metrics(buyhold, start, run_date)
+    assert hold.endwert == pytest.approx(120.0)
+    assert hold.cagr == pytest.approx(1.2 ** (365.25 / days) - 1.0)
+    assert hold.max_drawdown == pytest.approx((110.0 - 90.0) / 110.0)
+
+    # The follower inside one hold marks the same ramp; a monotone rise has no
+    # drawdown.
+    follower = follower_curve(prices, {date(2024, 1, 1): 1.0}, 30, start, run_date)
+    assert follower is not None
+    follower_metrics = curve_metrics(follower, start, run_date)
+    assert follower_metrics.endwert == pytest.approx(120.0)
+    assert follower_metrics.max_drawdown == pytest.approx((110.0 - 90.0) / 110.0)
+
+    rising = [
+        Observation(date(2024, 1, 1), 100.0),
+        Observation(date(2024, 1, 2), 105.0),
+        Observation(date(2024, 1, 3), 110.0),
+        Observation(date(2024, 1, 4), 120.0),
+    ]
+    rising_hold = buyhold_curve(rising, start, run_date)
+    assert rising_hold is not None
+    assert curve_metrics(rising_hold, start, run_date).max_drawdown == pytest.approx(0.0)
+
+
+def test_tc_3_15_no_prices_unavailable_short_window_still_compares(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    without_prices = dict(backtest_snapshot)
+    del without_prices["PRICE_GOLD"]
+    unavailable = run_backtest(config.ASSET_BY_ID["gold"], without_prices, date(2026, 5, 31))
+    assert unavailable.available is False
+    assert unavailable.followers == ()
+
+    # A 12-month window is below the A-8 n >= 20 gate; the descriptive
+    # comparison still shows (D-26).
+    snapshot, run_date = _calibration_snapshot(12, rising=True)
+    result = run_backtest(config.ASSET_BY_ID["gold"], snapshot, run_date)
+    assert result.available is True
+    assert len(result.followers) == len(config.HORIZONS)
+    for follower in result.followers:
+        assert follower.available is True
+        assert follower.signal is not None
+        assert follower.buy_and_hold is not None
+    assert all(band.hit_rate is None for horizon in result.horizons for band in horizon.bands)
+
+
+def test_tc_3_16_canary_covers_the_follower_comparison(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    shifted = dict(backtest_snapshot)
+    shifted["PRICE_GOLD"] = [
+        Observation(observation.date - timedelta(days=365), observation.value)
+        for observation in backtest_snapshot["PRICE_GOLD"]
+    ]
+    original = run_backtests(backtest_snapshot, date(2026, 5, 31))
+    leaked = run_backtests(shifted, date(2026, 5, 31))
+    assert _follower_signature(original) != _follower_signature(leaked)
+
+    for horizon_id in ("1m", "12m"):
+        before = original["gold"].follower(horizon_id)
+        after = leaked["gold"].follower(horizon_id)
+        assert before is not None
+        assert after is not None
+        assert before.signal is not None
+        assert after.signal is not None
+        assert abs(before.signal.endwert - after.signal.endwert) > 1e-9
+        assert before.buy_and_hold is not None
+        assert after.buy_and_hold is not None
+        assert abs(before.buy_and_hold.endwert - after.buy_and_hold.endwert) > 1e-9
+
+
+# --- #19 / D-27: Wilson interval per band (TC-3.17..TC-3.21) ---------------
+
+
+def _calibration_band(months: int, *, rising: bool) -> tuple[Any, Any, Any, Any]:
+    snapshot, run_date = _calibration_snapshot(months, rising=rising)
+    backtest = run_backtest(config.ASSET_BY_ID["gold"], snapshot, run_date)
+    horizon = backtest.horizon("1m")
+    assert horizon is not None
+    band = horizon.for_band(2)
+    assert band is not None
+    return snapshot, run_date, backtest, band
+
+
+def test_tc_3_17_wilson_20_of_20_worked_pin() -> None:
+    assert config.WILSON_Z == 1.959963984540054
+    _, _, _, band = _calibration_band(20, rising=True)
+    assert (band.sample_size, band.hits) == (20, 20)
+    assert band.hit_rate == pytest.approx(95.0)
+    # Raw lower bound 1/(1 + z^2/n), raw upper bound exactly 100.
+    assert band.interval_low == pytest.approx(100.0 / (1.0 + config.WILSON_Z**2 / 20.0))
+    assert band.interval_high == pytest.approx(100.0)
+    assert band.interval_display == "95,0 % (95 %-KI 83,9–100,0 %)"
+
+
+def test_tc_3_18_gate_boundary_nineteen_versus_twenty() -> None:
+    asset = config.ASSET_BY_ID["gold"]
+
+    below_snapshot, below_date, below_backtest, below = _calibration_band(19, rising=True)
+    assert below.sample_size == 19
+    assert below.hit_rate is None
+    assert below.interval_low is None
+    assert below.interval_high is None
+    assert below.interval_display is None
+    below_outlook = asset_outlook(
+        asset,
+        compute_readings(asset, below_snapshot, below_date),
+        band_hit_rates(below_backtest),
+    )
+    below_horizon = next(horizon for horizon in below_outlook.horizons if horizon.id == "1m")
+    assert below_horizon.probability is None
+
+    at_snapshot, at_date, at_backtest, at = _calibration_band(20, rising=True)
+    assert at.sample_size == 20
+    assert at.hit_rate is not None
+    assert at.interval_low is not None
+    assert at.interval_high is not None
+    assert at.interval_display is not None
+    at_outlook = asset_outlook(
+        asset,
+        compute_readings(asset, at_snapshot, at_date),
+        band_hit_rates(at_backtest),
+    )
+    at_horizon = next(horizon for horizon in at_outlook.horizons if horizon.id == "1m")
+    assert at_horizon.probability == pytest.approx(95.0)
+
+
+def test_tc_3_19_bounds_are_never_clamped() -> None:
+    # 0/20: the A-3 clamp lifts the point to 5,0 while the bounds stay 0,0-16,1.
+    _, _, _, band = _calibration_band(20, rising=False)
+    assert band.hit_rate == pytest.approx(5.0)
+    assert band.interval_low == pytest.approx(0.0, abs=1e-9)
+    assert band.interval_high == pytest.approx(16.1125, abs=1e-3)
+    assert band.interval_display == "5,0 % (95 %-KI 0,0–16,1 %)"
+
+    # 10/20: center exactly 0.5, bounds 29,9-70,1.
+    bounds = wilson_bounds(10, 20)
+    assert bounds is not None
+    low, high = bounds
+    assert low == pytest.approx(29.9298, abs=1e-4)
+    assert high == pytest.approx(70.0702, abs=1e-4)
+    assert (low + high) / 2.0 == pytest.approx(50.0, abs=1e-9)
+
+
+def test_tc_3_20_one_derivation_feeds_every_consumer() -> None:
+    snapshot, run_date = _calibration_snapshot(20, rising=True)
+    asset = config.ASSET_BY_ID["gold"]
+    backtest = run_backtest(asset, snapshot, run_date)
+    horizon = backtest.horizon("1m")
+    assert horizon is not None
+    band = horizon.for_band(2)
+    assert band is not None
+    outlook = asset_outlook(
+        asset,
+        compute_readings(asset, snapshot, run_date),
+        band_hit_rates(backtest),
+    )
+    one_month = next(item for item in outlook.horizons if item.id == "1m")
+    # The headline Probability, the Trefferquote value, and the interval
+    # string all read this one BandResult; #23 renders, never recomputes.
+    assert one_month.probability == pytest.approx(95.0)
+    assert band.hit_rate == pytest.approx(95.0)
+    assert band.interval_display == "95,0 % (95 %-KI 83,9–100,0 %)"
+    assert wilson_bounds(band.hits, band.sample_size) == pytest.approx(
+        (band.interval_low, band.interval_high)
+    )
+
+
+def test_tc_3_21_ausgewogen_has_no_band_no_interval_no_percentage(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    asset = config.ASSET_BY_ID["sp500"]
+    run_date = date(2024, 6, 30)
+    assert combined_score_at(asset, backtest_snapshot, run_date) == pytest.approx(0.0)
+    backtest = run_backtest(asset, backtest_snapshot, run_date)
+    outlook = asset_outlook(
+        asset,
+        compute_readings(asset, backtest_snapshot, run_date),
+        band_hit_rates(backtest),
+    )
+    for horizon in outlook.horizons:
+        assert horizon.band is None
+        assert horizon.probability is None
+    # No banded result carries an interval without a Hit rate.
+    assert all(
+        band.interval_display is None
+        for result in backtest.horizons
+        for band in result.bands
+        if band.sample_size == 0
+    )
+
+
+# --- #20 / D-24: isolated contribution and the weight fit (TC-3.22..TC-3.27) --
+
+
+def _contribution(
+    indicator_id: str,
+    one_month: tuple[int, int],
+    twelve_months: tuple[int, int],
+) -> IndicatorContribution:
+    """One synthetic derivation row on the gold Asset; tuples are (hits, n)."""
+
+    return IndicatorContribution(
+        indicator_id,
+        "gold",
+        (
+            HorizonContribution("1m", one_month[1], one_month[0]),
+            HorizonContribution("12m", twelve_months[1], twelve_months[0]),
+        ),
+    )
+
+
+def _horizon_contribution(
+    contribution: IndicatorContribution,
+    horizon_id: str,
+) -> HorizonContribution:
+    result = contribution.horizon(horizon_id)
+    assert result is not None
+    return result
+
+
+def test_tc_3_22_formula_perfect_anti_and_coin_flip() -> None:
+    asset = config.ASSET_BY_ID["gold"]
+    contributions = (
+        _contribution("real_yield", (100, 100), (100, 100)),
+        _contribution("dollar_index", (0, 100), (0, 100)),
+        _contribution("central_bank_demand", (50, 100), (50, 100)),
+    )
+    assert [contribution.raw for contribution in contributions] == pytest.approx([50, 0, 0])
+
+    weights = fit_weights(asset, contributions)
+    assert weights["real_yield"] == pytest.approx(1.0)
+    assert weights["dollar_index"] == pytest.approx(0.0)
+    assert weights["central_bank_demand"] == pytest.approx(0.0)
+
+    # An anti-predictor is never inverted: 0 % and 40 % both stay raw 0, so a
+    # |hit − 50 %| formula would fail this pin.
+    assert _contribution("dollar_index", (0, 100), (0, 100)).raw == pytest.approx(0.0)
+    assert _contribution("dollar_index", (40, 100), (40, 100)).raw == pytest.approx(0.0)
+
+
+def test_tc_3_22_isolated_measurement_uses_own_sign_and_own_n() -> None:
+    """The grid counts each indicator's own sign; sᵢ = 0 months are excluded."""
+
+    asset = config.AssetSpec(
+        "gold",
+        "Gold",
+        ("real_yield", "dollar_index", "central_bank_demand"),
+    )
+    months = month_ends(date(2023, 12, 31), date(2024, 12, 31))
+    daily: list[Observation] = []
+    day = date(2023, 12, 1)
+    step = 0
+    while day <= date(2026, 1, 31):
+        daily.append(Observation(day, 1000.0 + step))
+        day += timedelta(days=1)
+        step += 1
+    snapshot: dict[str, list[Observation]] = {
+        # Constant +1 each month, and a rising price path: perfect predictor.
+        "DFII10": [Observation(day, 0.50) for day in months],
+        # Constant −2 each month against the same rise: anti-predictor.
+        "DTWEXBGS": [Observation(day, 135.0) for day in months],
+        # Mean of three 20s scores 0 every month: excluded from every n.
+        "WGC_CB_DEMAND": [
+            Observation(date(2023, 6, 1), 20.0),
+            Observation(date(2023, 7, 1), 20.0),
+            Observation(date(2023, 8, 1), 20.0),
+        ],
+        "PRICE_GOLD": daily,
+    }
+
+    result = run_backtest(asset, snapshot, date(2024, 12, 31))
+    assert result.available is True
+    contributions = {item.indicator_id: item for item in result.contributions}
+    assert set(contributions) == set(asset.indicator_ids)
+
+    perfect = contributions["real_yield"]
+    assert _horizon_contribution(perfect, "1m").sample_size == 12
+    assert _horizon_contribution(perfect, "1m").hits == 12
+    assert _horizon_contribution(perfect, "12m").sample_size == 12
+    assert _horizon_contribution(perfect, "12m").hits == 12
+    anti = contributions["dollar_index"]
+    assert _horizon_contribution(anti, "1m").sample_size == 12
+    assert _horizon_contribution(anti, "1m").hits == 0
+    zero = contributions["central_bank_demand"]
+    assert _horizon_contribution(zero, "1m").sample_size == 0
+    assert _horizon_contribution(zero, "1m").hit_rate is None
+
+    weights = fit_weights(asset, result.contributions)
+    assert weights == pytest.approx(
+        {"real_yield": 1.0, "dollar_index": 0.0, "central_bank_demand": 0.0}
+    )
+
+
+def test_tc_3_23_normalization_and_both_horizon_mean() -> None:
+    asset = config.ASSET_BY_ID["gold"]
+    contributions = (
+        _contribution("real_yield", (60, 100), (60, 100)),
+        _contribution("dollar_index", (80, 100), (80, 100)),
+        _contribution("central_bank_demand", (50, 100), (50, 100)),
+    )
+    assert [contribution.raw for contribution in contributions] == pytest.approx([10, 30, 0])
+    assert fit_weights(asset, contributions) == pytest.approx(
+        {"real_yield": 0.25, "dollar_index": 0.75, "central_bank_demand": 0.0}
+    )
+
+    # raw = max(0, mean over both Horizons of hit − 50 %): 60 % and 80 % -> 20.
+    assert _contribution("real_yield", (60, 100), (80, 100)).raw == pytest.approx(20.0)
+
+
+def test_tc_3_24_all_zero_raws_keep_equal_thirds() -> None:
+    asset = config.ASSET_BY_ID["gold"]
+    contributions = tuple(
+        _contribution(indicator_id, (50, 100), (50, 100)) for indicator_id in asset.indicator_ids
+    )
+    assert all(contribution.raw == pytest.approx(0.0) for contribution in contributions)
+    assert fit_weights(asset, contributions) == pytest.approx(
+        {indicator_id: 1.0 / 3.0 for indicator_id in asset.indicator_ids}
+    )
+
+
+def test_tc_3_25_fit_weights_prints_the_derivation_and_writes_nothing(
+    tmp_path: Path,
+    backtest_snapshot_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_before = {
+        path.relative_to(backtest_snapshot_dir): path.read_bytes()
+        for path in backtest_snapshot_dir.rglob("*")
+        if path.is_file()
+    }
+    config_path = Path(config.__file__)
+    config_before = config_path.read_bytes()
+
+    monkeypatch.chdir(tmp_path)
+    code = main(
+        [
+            "--fit-weights",
+            "--from-snapshot",
+            str(backtest_snapshot_dir),
+            "--run-date",
+            "2026-05-31",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert code == 0
+    rows = [line for line in captured.out.splitlines() if "; roh " in line]
+    assert len(rows) == len(config.INDICATORS)
+    for row in rows:
+        assert "1 Monat" in row
+        assert "12 Monate" in row
+        assert "n = " in row
+        assert "; roh " in row
+        assert "Gewicht" in row
+    for spec in config.INDICATORS.values():
+        assert spec.name_de in captured.out
+
+    # Nothing written: same config bytes, same snapshot bytes, no site output.
+    assert config_path.read_bytes() == config_before
+    assert {
+        path.relative_to(backtest_snapshot_dir): path.read_bytes()
+        for path in backtest_snapshot_dir.rglob("*")
+        if path.is_file()
+    } == snapshot_before
+    assert not (tmp_path / "site").exists()
+
+
+def test_tc_3_26_publish_never_refits_and_two_runs_are_byte_identical(
+    backtest_snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    config_path = Path(config.__file__)
+    config_before = config_path.read_bytes()
+
+    first_code, first_out = run_cli(backtest_snapshot_dir, out_name="first", run_date="2026-05-31")
+    second_code, second_out = run_cli(
+        backtest_snapshot_dir, out_name="second", run_date="2026-05-31"
+    )
+    assert (first_code, second_code) == (0, 0)
+    # The pipeline never re-fits: config is untouched and both runs agree.
+    assert config_path.read_bytes() == config_before
+    for name in ("index.html", "methodik.html", "data.json", "styles.css"):
+        assert (first_out / name).read_bytes() == (second_out / name).read_bytes()
+
+
+def _contribution_signature(
+    results: dict[str, Any],
+) -> tuple[tuple[str, str, str, int, int], ...]:
+    return tuple(
+        (
+            asset_id,
+            contribution.indicator_id,
+            horizon.horizon_id,
+            horizon.sample_size,
+            horizon.hits,
+        )
+        for asset_id, result in results.items()
+        for contribution in result.contributions
+        for horizon in contribution.horizons
+    )
+
+
+def test_tc_3_27_canary_covers_the_contribution_columns(
+    backtest_snapshot: dict[str, list[Observation]],
+) -> None:
+    shifted = dict(backtest_snapshot)
+    shifted["DFII10"] = [
+        Observation(observation.date - timedelta(days=365), observation.value)
+        for observation in backtest_snapshot["DFII10"]
+    ]
+    original = run_backtests(backtest_snapshot, date(2026, 5, 31))
+    leaked = run_backtests(shifted, date(2026, 5, 31))
+    assert _contribution_signature(original) != _contribution_signature(leaked)
+
+    before = {item.indicator_id: item for item in original["gold"].contributions}["real_yield"]
+    after = {item.indicator_id: item for item in leaked["gold"].contributions}["real_yield"]
+    assert (
+        _horizon_contribution(before, "1m").sample_size,
+        _horizon_contribution(before, "1m").hits,
+        _horizon_contribution(before, "12m").sample_size,
+        _horizon_contribution(before, "12m").hits,
+    ) != (
+        _horizon_contribution(after, "1m").sample_size,
+        _horizon_contribution(after, "1m").hits,
+        _horizon_contribution(after, "12m").sample_size,
+        _horizon_contribution(after, "12m").hits,
+    )

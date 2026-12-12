@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config
-from .fetch_fred import SourceUnavailable, write_meta, write_series_csv
-from .snapshot import Observation, read_series_csv
+from .fetch_fred import SourceUnavailable, write_series_csv
+from .snapshot import Observation, read_datenstand, read_series_csv, write_meta
 
 FRESH = "fresh"
 STALE = "stale"
@@ -96,7 +96,13 @@ def _write_entry(snapshot_dir: Path, series_id: str, record: Mapping[str, Any]) 
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     entries = _meta_entries(snapshot_dir)
     entries[series_id] = record
-    write_meta(snapshot_dir / config.SNAPSHOT_META_FILE, entries)
+    # Keep the committed Datenstand stamp across a refresh's per-series writes;
+    # the live pipeline writes the new stamp once after every source is done.
+    write_meta(
+        snapshot_dir / config.SNAPSHOT_META_FILE,
+        entries,
+        run_date=read_datenstand(snapshot_dir),
+    )
 
 
 def run_source_ladder(

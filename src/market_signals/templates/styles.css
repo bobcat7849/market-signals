@@ -143,6 +143,17 @@ tr.missing td {
   font-size: 0.9rem;
 }
 
+.change-marker,
+.streak,
+.follower.missing {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.follower.missing {
+  font-style: italic;
+}
+
 .sources {
   padding-left: 1.2rem;
 }

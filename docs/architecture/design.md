@@ -328,6 +328,36 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   the integer Combined score, so D-25 re-pins its bands and every test pinning the old integer
   score or band ids changes once (§12).
 
+  **Rounding and recording pin (2026-12-12, spec-review follow-up):** the weighted sum is
+  rounded to 6 decimals at its one producer — `combined_score` itself — before any consumer
+  reads it: direction, banding, the §7 replay with its D-26 signals, the D-28 streak and
+  previous-score recompute, the change block's delta, and the `data.json` value all read
+  that one rounded number, and −0.0 normalizes to 0.0 (no signed zero is ever recorded).
+  Why 6: the float error of three weight-score products with `|S| ≤ 2` stays near 10⁻¹⁵ —
+  nine orders below the 5·10⁻⁷ snap distance — so a mathematically-zero sum rounds to
+  exactly 0.0 and „ausgewogen" is exact for every weight set float64 can express, not just
+  for thirds; the D-25 cuts ±0,50/±1,50 are 6-decimal grid points, so a value that
+  legitimately sits on an edge keeps its half-open owner; and 6 is the repo's
+  float-serialization precision, so the value that decides direction and band is
+  bit-identical to the value recorded — any other N would reintroduce the second rounding
+  this pin deletes (today the noise is patched only locally, in the change block's
+  `abs(delta) < 1e-9` guard; that guard dies). Recording rule: `--fit-weights` prints fitted
+  weights already rounded to two decimals — the largest of each Asset's three adjusted so
+  they sum to 1.00 — and only those two-decimal constants are copied into config; one
+  percent of weight is far below the fit's statistical resolution, every fitted `S` is
+  then a 2-decimal value, and the 2-decimal display is exact. Equal default: the rounding
+  applies unconditionally — one code path, no fitted-only branch — and under equal thirds
+  it is a no-op for every decision and every displayed value, with the recorded
+  `combined_score` bit-identical to today's round-6 serialization. One recorded
+  consequence, accepted: the change block's delta becomes the difference of the rounded
+  endpoints, so under thirds a ±1/3 move records 0,333334 (= 0,666667 − 0,333333) where
+  the raw-derived value was 0,333333 — the delta now always equals the difference of the
+  recorded values, which is the agreement this pin exists for; the displayed delta
+  („+0,33") is unchanged, and whole-grid moves (the pinned ±1,0 cases) record identically.
+  With both regimes, a displayed „0,00" — score line or delta — always means exactly 0:
+  under thirds every nonzero value is at least ±0,33, under fitted weights the display is
+  exact. The pre-pin hazard (a −10⁻¹⁶ sum rendering „−0,00 · fallend") is dead.
+
 - **D-25 Score bands re-pinned for the weighted score: six half-open bands, „ausgewogen" stays
   exactly `S = 0` (pinned 2026-12-12; OQ-006 reading (a), A-10; serves FR-004, FR-010, D-23,
   D-27).** The integer grid −6…+6, `band_score`, and D-23's {−6,−5}/{+5,+6} pooling die; the
@@ -347,6 +377,12 @@ Each decision cites what it serves; the trade-off states what we knowingly accep
   under 0,50 the signals disagree; from 1,50 they are near-unanimous. `S = 0` is selected
   before banding (as today: no prediction, no Sample size, „ausgewogen"; `data.json` carries
   `null` for the band there), so band +1's left edge is never reached by a banded value.
+  Both the selected-check and the banding read D-24's rounded value, and the cuts
+  ±0,50/±1,50 are 6-decimal grid points: rounding never moves a value that legitimately
+  sits on an edge — it keeps its half-open owner — and a real value one grid step away
+  (≥ 0,01 under the two-decimal fitted weights, ≥ 0,33 under thirds) is thousands of times
+  the snap distance, so no rounding can carry a value across an edge and the band-edge
+  pins (§12) stay exact.
   Under the equal default `S = k/3`, and the map is monotone and symmetric: `k = ±1` → ±1,
   `k = ±2, ±3, ±4` → ±2, `k = ±5, ±6` → ±3 — six bands pool today's eleven, thickening
   exactly the cells D-23's `n ≥ 20` gate was thinning. Trade-offs, accepted: coarser than
@@ -497,7 +533,9 @@ readings) is unaffected.
 Combined score `S` = the **weighted** sum of the Asset's available Scores, `Σ wᵢ·sᵢ` with the
 config-resident weights of D-24 — equal thirds until the first fit is published (A-4); a
 missing indicator is simply absent from the sum (D-13) and the page says so. `S` is a float on
-the same −2…+2 scale as one indicator Score. Direction: `S > 0` steigend, `S < 0` fallend,
+the same −2…+2 scale as one indicator Score, and every consumer — direction, band, change
+block, `data.json` — reads D-24's one rounded value (6 decimals), never the raw sum.
+Direction: `S > 0` steigend, `S < 0` fallend,
 `S = 0` „ausgewogen" with no percentage (A-2, D-23). The Score bands are **D-25's six
 half-open intervals** — the table lives there; it is the calibration unit for every Hit rate,
 Probability, and interval below, and `S = 0` never enters it. The displayed Probability stays
@@ -737,8 +775,11 @@ is pure and offline-testable. No `scripts/` directory exists (D-14).
   (D-27), window, the Signal-Folge/Buy&Hold metrics (D-26), the change block — previous
   Datenstand, per-indicator previous Scores, Combined-score delta, direction streak (D-28) —
   and source URLs (FR-002/NFR-005 traceability). `schema`: 2.
-- `styles.css` — one small stylesheet; no JavaScript anywhere (D-06). First load = index.html +
-  styles.css ≈ tens of KB, far under the NFR-002 500 KB cap (asserted in tests).
+- `styles.css` — one small stylesheet; no JavaScript anywhere except the single
+  `<script src="/feedback.js" data-bob-page="…" defer></script>` line each page carries: the user's
+  fleet-wide feedback standard, not a chart mechanism, and it adds no chart or plotting code (A-4,
+  D-06). First load = index.html + styles.css ≈ tens of KB, far under the NFR-002 500 KB cap
+  (asserted in tests).
 - All links relative (Pages serves under `/market-signals/`).
 
 ## 12. Testing strategy
@@ -758,6 +799,14 @@ flaky tests serve no one; live behavior is verified by the first real dispatched
   to the current band's `hit_rate` (one pass), and a hand-computed mini-history fixture pins the
   exact displayed value, the n = 19/20 gate boundary, and the 95/5 clamp. A float-score
   determinism pin covers the rendered precision (German comma, fixed decimals — D-16).
+- **Rounding pin (D-24 follow-up):** a fitted-weights fixture whose mathematically-zero score
+  combination sums to a nonzero ulp asserts „ausgewogen", a `null` band, and a recorded
+  `0.0` with no signed zero; the band-edge family drives `S` to exactly ±0,50/±1,50 (half-open
+  owners +2/+3 and −2/−3 unchanged) and one grid step off via the two-decimal
+  fitted-weights fixture; a thirds fixture asserts the recorded value stays bit-identical to
+  the round-6 serialization (TC-2.14's raw-sum equality pin re-derives from the rounded
+  grid); the change-block delta pins survive — whole-grid moves like TC-2.22/2.32 record the
+  same ±1,0 — and the local `abs(delta) < 1e-9` guard is gone.
 - **Backtest:** a hand-computed mini-history fixture → exact n, Hit rate, window; release-lag
   gating (an observation inside its lag is invisible at `t`); **the NFR-004 canary**: run the
   Backtest twice, once with a series whose values are date-shifted 12 months into the past

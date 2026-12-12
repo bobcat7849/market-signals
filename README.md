@@ -68,6 +68,12 @@ For example, against the synthetic test fixture:
 python -m market_signals --from-snapshot tests/fixtures/core --run-date 2025-04-19 --out-dir /tmp/site
 ```
 
+Print the D-24 weight derivation from a snapshot without writing anything:
+
+```sh
+python -m market_signals --fit-weights --from-snapshot <dir> --run-date <YYYY-MM-DD>
+```
+
 Live, with a FRED key in the environment (writes `data/raw/` and `site/`):
 
 ```sh

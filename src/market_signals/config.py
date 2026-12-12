@@ -426,17 +426,35 @@ HORIZONS: tuple[HorizonSpec, ...] = (
 
 HORIZON_BY_ID: dict[str, HorizonSpec] = {horizon.id: horizon for horizon in HORIZONS}
 
-SCORE_MIN = -6
-SCORE_MAX = 6
 PROBABILITY_MIN = 5
 PROBABILITY_MAX = 95
 MIN_BAND_SAMPLE_SIZE = 20
+COMBINED_SCORE_DECIMALS = 2
+
+# D-27: the two-sided 95 % normal quantile for the Wilson score interval, and
+# D-26's CAGR day count (the Gregorian mean year). The bounds use this z raw
+# (never the A-3 5–95 % clamp, which applies to the displayed point only).
+WILSON_Z = 1.959963984540054
+CAGR_DAYS_PER_YEAR = 365.25
 
 
-def band_score(score: int) -> int:
-    """Clamp a Combined score to its published Score band (design §6)."""
+# D-24: the fixed weight each indicator carries in its Asset's Combined score.
+# Equal thirds are the recorded A-4 default until the first fit is published;
+# each Asset's three weights sum to 1.0.
+INDICATOR_WEIGHTS: dict[str, float] = {indicator_id: 1.0 / 3.0 for indicator_id in INDICATOR_ORDER}
 
-    return max(-5, min(5, score))
+
+# D-25: the six half-open Combined-score bands, three tiers per side. A band
+# owns its left edge and excludes its right edge (design §5); S = 0 is
+# selected as „ausgewogen" before banding and never enters a band.
+COMBINED_SCORE_BANDS: tuple[Band, ...] = (
+    Band(None, -1.5, -3),
+    Band(-1.5, -0.5, -2),
+    Band(-0.5, 0.0, -1),
+    Band(0.0, 0.5, 1),
+    Band(0.5, 1.5, 2),
+    Band(1.5, None, 3),
+)
 
 
 # --- Methodik context helpers (rendered from this module, D-06) -------------
@@ -585,8 +603,6 @@ OUTCOME_PRICES: dict[str, PriceSource] = {
 }
 
 HORIZON_DAYS: dict[str, int] = {"1m": 30, "12m": 365}
-
-SCORE_BANDS: tuple[int, ...] = tuple(range(-5, 6))
 
 SERIES_SOURCES = SERIES_SOURCES + tuple(
     SeriesSource(

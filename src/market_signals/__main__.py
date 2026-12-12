@@ -3,6 +3,7 @@
 Usage:
     python -m market_signals --from-snapshot <dir> --run-date <YYYY-MM-DD>
     python -m market_signals [--run-date <YYYY-MM-DD>] [--snapshot-dir data/raw]
+    python -m market_signals --fit-weights [--from-snapshot <dir>] [--run-date <YYYY-MM-DD>]
 
 Without ``--from-snapshot`` the run refreshes ``data/raw`` from every source
 through the FR-008 ladder and renders ``site/``. A missing FRED key is a clean
@@ -19,16 +20,30 @@ from datetime import date
 from pathlib import Path
 
 from . import config
-from .backtest import band_hit_rates, run_backtests
+from .backtest import (
+    HorizonContribution,
+    band_hit_rates,
+    fit_weights,
+    measure_contributions,
+    recorded_weights,
+    run_backtests,
+)
 from .fetch_binance import refresh_binance
 from .fetch_cape import refresh_cape
 from .fetch_fred import ConfigError
 from .fetch_prices import refresh_snapshot
 from .fetch_wgc import refresh_wgc
+from .format_utils import german_decimal
 from .indicators import compute_readings
 from .render import render_site
 from .score import asset_outlook
-from .snapshot import load_series_notes, load_snapshot
+from .snapshot import (
+    Observation,
+    load_series_notes,
+    load_snapshot,
+    read_datenstand,
+    write_datenstand,
+)
 
 
 def _iso_date(text: str) -> date:
@@ -66,16 +81,59 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="output directory for the rendered site (default: site)",
     )
+    parser.add_argument(
+        "--fit-weights",
+        action="store_true",
+        help="print the D-24 weight derivation from a snapshot and write nothing",
+    )
     return parser
 
 
-def _refresh_all(snapshot_dir: Path, run_date: date) -> None:
-    """Refresh every source through the shared per-source FR-008 ladder."""
+def _refresh_all(snapshot_dir: Path, run_date: date) -> date | None:
+    """Refresh every source, then stamp the run date; return the previous Datenstand.
 
+    The committed stamp is read *before* the refresh can overwrite it (D-28);
+    the returned value is the previous Datenstand ``P`` for FR-011's change
+    block (ticket #22). One stamp per live refresh, written after every source.
+    """
+
+    previous = read_datenstand(snapshot_dir)
     refresh_snapshot(snapshot_dir, run_date=run_date)
     refresh_wgc(snapshot_dir, run_date=run_date)
     refresh_cape(snapshot_dir, run_date=run_date)
     refresh_binance(snapshot_dir, run_date=run_date)
+    write_datenstand(snapshot_dir, run_date)
+    return previous
+
+
+def _contribution_horizon_display(contribution: HorizonContribution) -> str:
+    label = config.HORIZON_BY_ID[contribution.horizon_id].label_de
+    if contribution.hit_rate is None:
+        return f"{label} – (n = {contribution.sample_size})"
+    return f"{label} {german_decimal(contribution.hit_rate, 1)} % (n = {contribution.sample_size})"
+
+
+def _print_weight_derivation(
+    snapshot: dict[str, list[Observation]],
+    run_date: date,
+) -> None:
+    """Print the D-24 derivation table; it writes no config, snapshot, or site."""
+
+    print(f"Weight derivation (D-24), as of {run_date.isoformat()}")
+    for asset in config.ASSETS:
+        contributions = measure_contributions(asset, snapshot, run_date)
+        weights = recorded_weights(asset, fit_weights(asset, contributions))
+        print(asset.name_de)
+        for contribution in contributions:
+            spec = config.INDICATORS[contribution.indicator_id]
+            horizons = "; ".join(
+                _contribution_horizon_display(item) for item in contribution.horizons
+            )
+            print(
+                f"  {spec.name_de}: {horizons}; roh "
+                f"{german_decimal(contribution.raw, 1)}; Gewicht "
+                f"{german_decimal(weights[contribution.indicator_id], 2)}"
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -83,12 +141,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_date: date = args.run_date or date.today()
     snapshot_dir: Path = args.from_snapshot or args.snapshot_dir
 
+    # D-24: the fit is a deliberate Maintainer run. It reads a snapshot and
+    # prints the derivation, but never refreshes, re-fits at publish, or writes
+    # config, snapshot, or site output.
+    if args.fit_weights:
+        _print_weight_derivation(load_snapshot(snapshot_dir), run_date)
+        return 0
+
+    # Previous Datenstand P (D-28), for FR-011's change block (#22): live runs
+    # read the committed stamp before the refresh overwrites it, an offline run
+    # reads the given snapshot's stamp.
+    previous_datenstand: date | None
     if args.from_snapshot is None:
         try:
-            _refresh_all(snapshot_dir, run_date)
+            previous_datenstand = _refresh_all(snapshot_dir, run_date)
         except ConfigError as error:
             print(f"configuration error: {error}", file=sys.stderr)
             return 2
+    else:
+        previous_datenstand = read_datenstand(snapshot_dir)
 
     snapshot = load_snapshot(snapshot_dir)
     notes = load_series_notes(snapshot_dir)
@@ -104,7 +175,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if all(outlook.available_count == 0 for outlook in outlooks):
         print("no usable indicators in every asset; refusing to publish", file=sys.stderr)
         return 1
-    render_site(outlooks, backtests, run_date, args.out_dir, series_notes=notes)
+    render_site(
+        outlooks,
+        backtests,
+        run_date,
+        args.out_dir,
+        series_notes=notes,
+        snapshot=snapshot,
+        previous_datenstand=previous_datenstand,
+    )
     return 0
 
 

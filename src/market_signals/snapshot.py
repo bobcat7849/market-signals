@@ -1,4 +1,4 @@
-"""Read the committed raw-data snapshot (``data/raw``) into memory.
+"""Read and write the committed raw-data snapshot (``data/raw``).
 
 Snapshot layout (D-05): one ``<series-id>.csv`` per series with the header
 ``date,value`` and an optional ``meta.json`` that maps a series id to its file
@@ -7,7 +7,8 @@ name. Values are ISO dates and numbers; FRED ``.`` markers are dropped here
 real observation.
 
 This module owns the one CSV reader and the missing-marker set, so the fetch
-layer and the snapshot share exactly one D-19 rule.
+layer and the snapshot share exactly one D-19 rule. It also owns the one
+``meta.json`` writer and the D-28 Datenstand stamp (top-level ``run_date``).
 """
 
 from __future__ import annotations
@@ -16,13 +17,79 @@ import bisect
 import csv
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from . import config
 
 MISSING_MARKERS = frozenset({"", ".", "NA", "N/A", "NaN"})
+SNAPSHOT_SCHEMA = 1
+SNAPSHOT_DESCRIPTION = "Raw-data snapshot written by the fetch layer (D-05)."
+
+
+def _meta_document(path: Path) -> dict[str, Any]:
+    """Parse ``meta.json``; an absent or unusable file reads as ``{}``."""
+
+    if not path.is_file():
+        return {}
+    try:
+        document: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def read_datenstand(directory: Path) -> date | None:
+    """The committed Datenstand stamp ``P`` (D-28), or ``None`` without one.
+
+    A snapshot written before the stamp existed, or one whose stamp is not an
+    ISO date, yields ``None`` — the honest "no previous publish" state.
+    """
+
+    raw = _meta_document(directory / config.SNAPSHOT_META_FILE).get("run_date")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def write_meta(
+    path: Path,
+    entries: Mapping[str, Mapping[str, Any]],
+    *,
+    run_date: date | None = None,
+) -> None:
+    """Write ``meta.json`` with sorted keys and no wall-clock timestamp (D-16).
+
+    ``run_date`` is the D-28 Datenstand stamp; live refreshes set it once, after
+    every series entry is written.
+    """
+
+    document: dict[str, Any] = {
+        "schema": SNAPSHOT_SCHEMA,
+        "description": SNAPSHOT_DESCRIPTION,
+        "series": dict(entries),
+    }
+    if run_date is not None:
+        document["run_date"] = run_date.isoformat()
+    path.write_text(
+        json.dumps(document, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def write_datenstand(directory: Path, run_date: date) -> None:
+    """Stamp a live refresh's run date into ``meta.json`` exactly once (D-28)."""
+
+    meta_path = directory / config.SNAPSHOT_META_FILE
+    entries = _meta_document(meta_path).get("series")
+    write_meta(meta_path, entries if isinstance(entries, dict) else {}, run_date=run_date)
 
 
 @dataclass(frozen=True, order=True)

@@ -1,0 +1,14 @@
+<table class="score-bands">
+  <caption>Score-Bänder des kombinierten Scores</caption>
+  <thead>
+    <tr><th>Band</th><th>Kombinierter Score</th></tr>
+  </thead>
+  <tbody>
+    {% for band in score_bands %}
+    <tr data-band="{{ band.score }}" data-lower="{{ band.lower }}" data-upper="{{ band.upper }}">
+      <td>{{ band.score_display }}</td>
+      <td>{{ band.label }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

@@ -17,7 +17,10 @@
     {% for asset in assets %}
     <section class="asset" id="{{ asset.id }}">
       <h2>{{ asset.name }}</h2>
-      <p class="combined">Kombinierter Score: {{ asset.combined_score }}</p>
+      <p class="combined">Kombinierter Score: {{ asset.combined_score_display }}</p>
+      {% if asset.change %}
+      <p class="change">Seit dem letzten Datenstand ({{ asset.change.previous_datenstand }}): Kombinierter Score {{ asset.change.delta_display }} (vorher {{ asset.change.previous_combined_score_display }}), Richtung: <span class="streak">{{ asset.change.streak_display }}</span>.</p>
+      {% endif %}
       <div class="horizons">
         {% for horizon in asset.horizons %}
         <div class="horizon">
@@ -25,12 +28,40 @@
           {% if horizon.direction_key == "flat" %}
           <p class="headline flat">ausgewogen</p>
           {% else %}
-          <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability_display }}</p>
+          <p class="headline {{ horizon.direction_key }}">{{ horizon.direction }} · {{ horizon.probability_interval_display or horizon.probability_display }}</p>
           {% endif %}
           {% if horizon.confidence.available %}
-          <p class="confidence">Trefferquote {{ horizon.confidence.hit_rate_display }} · n = {{ horizon.confidence.sample_size }}</p>
+          <p class="confidence">Trefferquote {{ horizon.confidence.interval_display or horizon.confidence.hit_rate_display }} · n = {{ horizon.confidence.sample_size }}</p>
           {% endif %}
         </div>
+        {% endfor %}
+      </div>
+      <div class="followers">
+        {% for horizon in asset.horizons %}
+        {% if horizon.follower.available %}
+        <table class="follower" data-asset="{{ asset.id }}" data-horizon="{{ horizon.id }}">
+          <caption>Signal-Folge gegenüber Buy&amp;Hold ({{ horizon.label }})</caption>
+          <thead>
+            <tr><th>Strategie</th><th>Endwert</th><th>CAGR</th><th>max. Drawdown</th></tr>
+          </thead>
+          <tbody>
+            <tr data-strategy="signal">
+              <td>Signal-Folge</td>
+              <td>{{ horizon.follower.signal.endwert_display }}</td>
+              <td>{{ horizon.follower.signal.cagr_display }}</td>
+              <td>{{ horizon.follower.signal.max_drawdown_display }}</td>
+            </tr>
+            <tr data-strategy="buy-and-hold">
+              <td>Buy&amp;Hold</td>
+              <td>{{ horizon.follower.buy_and_hold.endwert_display }}</td>
+              <td>{{ horizon.follower.buy_and_hold.cagr_display }}</td>
+              <td>{{ horizon.follower.buy_and_hold.max_drawdown_display }}</td>
+            </tr>
+          </tbody>
+        </table>
+        {% else %}
+        <p class="follower missing">Signal-Folge/Buy&amp;Hold ({{ horizon.label }}): nicht verfügbar</p>
+        {% endif %}
         {% endfor %}
       </div>
       {% if asset.backtest.available %}
@@ -59,7 +90,7 @@
             <td>{{ indicator.name }}</td>
             <td>{{ indicator.value_display }}</td>
             <td>{% if indicator.observation_date %}<time datetime="{{ indicator.observation_date }}">{{ indicator.observation_date }}</time>{% else %}–{% endif %}</td>
-            <td>{{ indicator.score_display }}</td>
+            <td>{{ indicator.score_display }}{% if indicator.change and indicator.change.changed %} <span class="change-marker">vorher {{ indicator.change.previous_display }}</span>{% endif %}</td>
             <td>{{ indicator.source_name }}</td>
             <td>
               {% if indicator.is_missing %}Keine Daten verfügbar.{% else %}{{ indicator.rationale }}{% endif %}{% for note in indicator.notes %} · <span class="stale-note">{{ note }}</span>{% endfor %}
@@ -70,6 +101,11 @@
       </table>
     </section>
     {% endfor %}
+    <section id="score-baender">
+      <h2>Score-Bänder</h2>
+      <p>Der kombinierte Score liegt auf derselben Skala wie ein Indikator-Score. Die sechs Bänder sind halboffen; ein Score von 0 zeigt „ausgewogen" und gehört keinem Band an.</p>
+      {% include "score_bands.html.j2" %}
+    </section>
   </main>
   <footer>
     <p>Schwellen, Wahrscheinlichkeiten und Quellen: <a href="methodik.html">Methodik</a></p>

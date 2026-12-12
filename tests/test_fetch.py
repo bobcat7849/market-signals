@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from market_signals import config
+from market_signals.__main__ import _refresh_all
 from market_signals.fetch_fred import (
     ConfigError,
     HttpResponse,
@@ -51,7 +52,7 @@ from market_signals.fetch_prices import (
 )
 from market_signals.indicators import MISSING as INDICATOR_MISSING
 from market_signals.indicators import _usable
-from market_signals.snapshot import Observation
+from market_signals.snapshot import Observation, read_datenstand
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FRED_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "fred" / "observations.json"
@@ -200,6 +201,24 @@ def _indicators(out_dir: Path, asset_id: str) -> dict[str, dict[str, Any]]:
     return {indicator["id"]: indicator for indicator in _asset(out_dir, asset_id)["indicators"]}
 
 
+def _install_live_refreshes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    snapshot_refresh: Callable[..., None] | None = None,
+) -> None:
+    """Replace every live refresh with a fake; the stamp test drives only D-28."""
+
+    def no_op(directory: Path, *, run_date: date) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "market_signals.__main__.refresh_snapshot",
+        snapshot_refresh or no_op,
+    )
+    for name in ("refresh_wgc", "refresh_cape", "refresh_binance"):
+        monkeypatch.setattr(f"market_signals.__main__.{name}", no_op)
+
+
 # --- TC-4.01 ----------------------------------------------------------------
 
 
@@ -287,7 +306,9 @@ def test_tc_4_03_missing_source_is_unavailable_and_excluded(
 
     gold = _asset(out, "gold")
     assert gold["available_indicators"] == 1
-    assert gold["combined_score"] == indicators["dollar_index"]["score"]
+    # D-24: the two missing indicators' weights idle; the sum is not renormalized.
+    expected = indicators["dollar_index"]["score"] / 3.0
+    assert gold["combined_score"] == pytest.approx(expected, abs=1e-6)
     index_html = (out / "index.html").read_text(encoding="utf-8")
     assert "nicht verfügbar" in index_html
     assert "1 von 3 Indikatoren" in index_html
@@ -617,6 +638,98 @@ def test_tc_4_12_snapshot_shape_and_meta(tmp_path: Path) -> None:
         "2025-02-28,0.5",
         "2025-03-31,0.75",
     ]
+
+
+# --- Ticket #21 (D-28, FR-002): the Datenstand stamp in meta.json -----------
+
+
+def test_tc_4_13_live_refresh_stamps_run_date_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = tmp_path / "raw"
+
+    def refresh_fred_and_prices(directory: Path, *, run_date: date) -> None:
+        _refresh(directory, fred_transport=_fred_transport(), run_date=run_date)
+
+    _install_live_refreshes(monkeypatch, snapshot_refresh=refresh_fred_and_prices)
+
+    assert _refresh_all(raw, RUN_DATE) is None
+
+    text = (raw / config.SNAPSHOT_META_FILE).read_text(encoding="utf-8")
+    meta: Any = json.loads(text)
+    assert meta["run_date"] == RUN_DATE.isoformat()
+    assert meta["run_date"] == "2025-06-01"
+    # Extends TC-4.12's meta shape pin: the stamp is the only addition, top-level.
+    assert set(meta) == {"schema", "description", "series", "run_date"}
+    assert text.count('"run_date"') == 1
+    assert all("run_date" not in entry for entry in meta["series"].values())
+
+
+def test_tc_4_14_pipeline_reads_stamp_before_overwriting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    committed = {"schema": 1, "series": {}, "run_date": "2026-11-01"}
+    (raw / config.SNAPSHOT_META_FILE).write_text(
+        json.dumps(committed, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
+    _install_live_refreshes(monkeypatch)
+
+    previous = _refresh_all(raw, date(2026, 12, 1))
+
+    # The discriminator: the pipeline saw the committed stamp, while the file
+    # afterwards carries the refresh's own run date.
+    assert previous == date(2026, 11, 1)
+    meta: Any = json.loads((raw / config.SNAPSHOT_META_FILE).read_text(encoding="utf-8"))
+    assert meta["run_date"] == "2026-12-01"
+
+
+def test_tc_4_15_from_snapshot_reads_its_stamp(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meta_path = snapshot_dir / config.SNAPSHOT_META_FILE
+    document: Any = json.loads(meta_path.read_text(encoding="utf-8"))
+    document["run_date"] = "2026-11-01"
+    meta_path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    committed = meta_path.read_bytes()
+
+    seen: list[date | None] = []
+    original = read_datenstand
+
+    def spy(directory: Path) -> date | None:
+        value = original(directory)
+        seen.append(value)
+        return value
+
+    monkeypatch.setattr("market_signals.__main__.read_datenstand", spy)
+
+    assert read_datenstand(snapshot_dir) == date(2026, 11, 1)
+    code, _ = run_cli(snapshot_dir)
+    assert code == 0
+    assert seen == [date(2026, 11, 1)]
+    # An offline run reads the stamp; it never overwrites the given snapshot.
+    assert meta_path.read_bytes() == committed
+
+
+def test_tc_4_16_snapshot_without_stamp_has_no_previous(
+    snapshot_dir: Path,
+    run_cli: RunCli,
+) -> None:
+    meta_path = snapshot_dir / config.SNAPSHOT_META_FILE
+    committed = meta_path.read_bytes()
+    assert "run_date" not in json.loads(committed)
+
+    assert read_datenstand(snapshot_dir) is None
+    code, out = run_cli(snapshot_dir)
+    assert code == 0
+    assert (out / "index.html").is_file()
+    # Old snapshots stay valid: no stamp is invented and the file is untouched.
+    assert meta_path.read_bytes() == committed
 
 
 # --- Ticket #8 (D-21 v2): chart API primary, keyed Stooq, yfinance max -------

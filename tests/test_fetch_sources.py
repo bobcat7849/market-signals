@@ -443,9 +443,11 @@ def test_tc_5_07_failed_source_without_snapshot_is_unavailable(
     asset = _asset(out, asset_id)
     assert asset["available_indicators"] == 2
     expected = sum(
-        indicator["score"] for indicator in asset["indicators"] if indicator["status"] == "ok"
+        indicator["score"] * config.INDICATOR_WEIGHTS[indicator["id"]]
+        for indicator in asset["indicators"]
+        if indicator["status"] == "ok"
     )
-    assert asset["combined_score"] == expected
+    assert asset["combined_score"] == pytest.approx(expected, abs=1e-6)
 
 
 # --- TC-5.08 ----------------------------------------------------------------

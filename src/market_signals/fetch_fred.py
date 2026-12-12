@@ -6,8 +6,8 @@ is dropped, never forward-filled (D-19). A transport failure becomes
 ``SourceUnavailable`` so the FR-008 ladder can fall back to the committed
 snapshot; a missing key is a hard ``ConfigError`` deliberately *not* softened.
 
-The snapshot writers live here so every fetch module reuses one implementation;
-the D-19 reader itself is owned by ``snapshot.py``.
+The snapshot CSV writer lives here; the one ``meta.json`` writer and the D-28
+Datenstand stamp live in ``snapshot.py``, which this module's readers feed.
 """
 
 from __future__ import annotations
@@ -26,8 +26,6 @@ from typing import Any
 
 from . import config
 from .snapshot import MISSING_MARKERS, Observation
-
-SNAPSHOT_SCHEMA = 1
 
 
 class SourceUnavailable(RuntimeError):
@@ -174,18 +172,3 @@ def write_series_csv(path: Path, observations: Sequence[Observation]) -> None:
             handle.write(
                 f"{observation.date.isoformat()},{format_snapshot_value(observation.value)}\n"
             )
-
-
-def write_meta(path: Path, entries: Mapping[str, Mapping[str, Any]]) -> None:
-    """Write ``meta.json`` with sorted keys and no wall-clock timestamp (D-16)."""
-
-    document = {
-        "schema": SNAPSHOT_SCHEMA,
-        "description": "Raw-data snapshot written by the fetch layer (D-05).",
-        "series": dict(entries),
-    }
-    path.write_text(
-        json.dumps(document, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
