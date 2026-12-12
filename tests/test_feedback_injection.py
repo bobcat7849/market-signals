@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 
-def test_site_traegt_die_feedback_injektionszeile(
+def test_tc_2_01_feedback_injection_line(
     snapshot_dir: Path, run_cli: Callable[..., tuple[int, Path]]
 ) -> None:
     code, out = run_cli(snapshot_dir)
