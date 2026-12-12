@@ -2,9 +2,11 @@
 
 A German GitHub Pages site with leading indicators for gold, bitcoin, and the S&P 500, plus the direction
 call and — where the Backtest's sample for that band reaches the design-time minimum — the measured
-Hit rate as its Probability for the next month and the next year. A monthly GitHub Actions pipeline
-fetches free data, computes the indicators, scores them, backtests the same signals over history, and publishes
-the static site. Domain terms are defined in `docs/glossary.md`; open questions live in `docs/open_questions.md`.
+Hit rate as its Probability for the next month and the next year. The same replay adds three decision aids:
+what following the signals would have yielded versus Buy&Hold (FR-009), each Score band's calibration with
+its confidence interval (FR-010), and what changed since the previous Datenstand (FR-011). A monthly GitHub
+Actions pipeline fetches free data, computes the indicators, scores them, backtests the same signals over
+history, and publishes the static site. Domain terms are defined in `docs/glossary.md`; open questions live in `docs/open_questions.md`.
 
 ## Scope
 
@@ -35,7 +37,8 @@ Series ids and years are indicative; design verifies each one. Price series for 
 ### Scoring, Probability, and confidence (C-005)
 
 - Each indicator is normalized to a Score from −2 to +2 by fixed thresholds documented on the Method page;
-  v1 uses equal weights (A-4).
+  the Combined score weights each indicator by a fixed, Backtest-measured contribution weight documented
+  beside it (FR-012, A-4).
 - The Combined score per Asset maps to the headline: most likely direction (steigend/fallend; „ausgewogen" at
   a Combined score of 0) with a Probability bounded to 5–95 %.
 - The same signals are backtested per Asset over the longest window where its indicators exist (C-004); the
@@ -46,13 +49,17 @@ Series ids and years are indicative; design verifies each one. Price series for 
 | ID | Title | User Story | Priority | Status |
 |----|-------|------------|----------|--------|
 | FR-001 | Monthly self-update | As a Visitor, I want the outlook recomputed and republished automatically every month so that I always see the current market picture without anyone working the repo. | High | Open |
-| FR-002 | Data acquisition | As a Maintainer, I want each indicator's input series fetched from its assigned free source and cached in a raw-data snapshot so that every published number stays reproducible. | High | Open |
+| FR-002 | Data acquisition | As a Maintainer, I want each indicator's input series fetched from its assigned free source and cached in a raw-data snapshot stamped with its Datenstand so that every published number stays reproducible and the previous publish's readings remain derivable offline (FR-011). | High | Open |
 | FR-003 | Indicator scoring | As a Visitor, I want each Asset's three leading indicators displayed with value, observation date, Score, and a one-line German rationale so that I can see what drives the outlook. | High | Open |
 | FR-004 | Direction and Probability | As a Visitor, I want the model's direction call (steigend/fallend; „ausgewogen" at a Combined score of 0) for the next month and the next year, with the measured Hit rate of that call's Score band as its Probability, so that I get one quantified statement per Horizon whose number matches the Trefferquote shown beside it. | High | Open |
 | FR-005 | Backtest confidence | As a Visitor, I want the Backtest's window, Sample size, and Hit rate shown next to every Probability so that I can judge how much to trust the headline. | High | Open |
 | FR-006 | Site on GitHub Pages | As a Visitor, I want a static German site with one section per Asset and a Method page so that I can read the whole outlook in my language without installing anything. | High | Open |
 | FR-007 | Datenstand display | As a Visitor, I want the Datenstand shown on every page and each indicator's own observation date next to its value so that I never mistake stale numbers for fresh ones. | High | Open |
 | FR-008 | Partial-source failure | As a Visitor, I want the site to keep publishing when one data source fails so that a single broken download never blanks the whole outlook. | Medium | Open |
+| FR-009 | Signal-following comparison | As a Visitor, I want each Asset's section to show, per Horizon, what following the direction signals over the Backtest window would have yielded versus Buy&Hold — Endwert, CAGR, and maximum Drawdown over the stated window — so that I can judge whether following the signals beat simply holding the Asset. | High | Open |
+| FR-010 | Calibration transparency | As a Visitor, I want every displayed Hit rate and Probability to carry its 95 % confidence interval, and the Method page to show every Score band's Sample size and Hit rate per Asset and Horizon, so that a number like „75 %" cannot look more precise than its Sample allows. | High | Open |
+| FR-011 | Signal change since the previous Datenstand | As a Visitor, I want the start page to mark each indicator whose Score flipped since the previous Datenstand, show how the Combined score moved, and show how many months the current direction has been running, so that I see what changed the outlook — not only where it stands. | Medium | Open |
+| FR-012 | Backtest-derived indicator weights | As a Visitor, I want each indicator's weight in the Combined score to come from its measured historical contribution instead of an equal default, with the weights and their derivation documented on the Method page, so that the direction call leans on the indicators that historically carried information — still no black box (C-005). | Medium | Open |
 
 ## Non-Functional Requirements
 
@@ -62,7 +69,7 @@ Series ids and years are indicative; design verifies each one. Price series for 
 | NFR-002 | Page weight | The rendered site's first load transfers at most 500 KB total (HTML, CSS, JS, and embedded data combined). | Performance | Medium | Open |
 | NFR-003 | Reproducibility | Two Pipeline runs over the same raw-data snapshot produce byte-identical Probability output. | Maintainability | High | Open |
 | NFR-004 | Backtest integrity | At every simulated historical month, the Backtest consumes only observations dated on or before that month; a unit test with a deliberately shifted (lookahead) series must fail. | Maintainability | High | Open |
-| NFR-005 | Traceability | Every number on the site is traceable in place: each indicator row names source and observation date, and the Method page documents thresholds, how the Probability is measured, and the Backtest in German. | Usability | High | Open |
+| NFR-005 | Traceability | Every number on the site is traceable in place: each indicator row names source and observation date, and the Method page documents thresholds, the indicator weights and their derivation, how the Probability and its confidence interval are measured, the signal-following comparison, and the Backtest in German. | Usability | High | Open |
 
 ## Constraints
 
@@ -87,9 +94,27 @@ without a stage gate.
 - A-3 (FR-004): The displayed Probability is the Backtest's measured Hit rate of the current Score band
   and Horizon — the same number as the Trefferquote, from the same Pipeline run; it is bounded to 5–95 %
   and shown only when the band's Sample size reaches the minimum pinned at design time (n ≥ 20).
-- A-4 (FR-003): v1 uses equal indicator weights and shows no charts — values, Scores, rationales, and
-  probabilities only.
+- A-4 (FR-003, FR-009–FR-012): the site shows no charts — numbers, tables, and rationales only. The
+  Combined score weights each indicator by the fixed, Backtest-derived contribution weights of FR-012
+  (equal weights are the recorded default until the first fit is published).
 - A-5 (FR-002): Outcome and Backtest price series: gold `GC=F`, bitcoin `BTC-USD`, S&P 500 `^GSPC`
   (Yahoo Finance); CoinGecko as bitcoin spot fallback.
 - A-6 (FR-001): The monthly schedule runs on the first day of each month; the manual dispatch trigger covers
   fixes between runs.
+- A-7 (FR-009): the comparison replays the Backtest's monthly grid: at each month-end with a steigend call
+  the follower holds the Asset for the Horizon's length (rolling 30/365 days) at the same last-on-or-before
+  prices, cash otherwise — no shorting; transaction costs and interest on cash are ignored (stated on the
+  Method page); signals inside an active 12-month hold are skipped. Buy&Hold buys at the window start and
+  holds to the Datenstand. Computed from the snapshot's existing price series — no new source (C-003).
+- A-8 (FR-010): the interval is the 95 % Wilson score interval computed from the band's raw hits and Sample
+  size (before the A-3 bounds); below the A-3 minimum Sample size no Hit rate and no interval display
+  (the D-23 „keine Aussage" rule is unchanged).
+- A-9 (FR-011): the comparison basis is the previous Datenstand recorded in the committed snapshot
+  metadata; the previous readings are recomputed offline from the current snapshot at that date (source
+  revisions can make the recomputed past differ from what was published — stated on the Method page), and
+  the direction streak counts consecutive months on the same replay grid. No new source (C-003).
+- A-10 (FR-012): weights are fixed constants — fitted per Maintainer-approved change from each indicator's
+  isolated historical contribution on the Backtest's replay grid (lookahead-free per NFR-004), documented
+  with the derivation on the Method page; the Method page states that the same window also measures the
+  displayed Hit rates (in-sample). Score bands and the „ausgewogen" rule are re-pinned at design time for
+  the weighted Combined score.
